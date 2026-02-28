@@ -287,6 +287,16 @@ def set_phone_battery_level(percent: int) -> bytes:
     return bytes([Command.SET_PHONE_BATTERY_LEVEL, max(0, min(100, percent))])
 
 
+class PhoneAppStatus(enum.IntEnum):
+    FOREGROUND_OR_RIDING = 0
+    BACKGROUND = 1
+
+
+def set_phone_app_status(status: PhoneAppStatus) -> bytes:
+    """Set phone app status on device."""
+    return bytes([Command.SET_PHONE_APP_STATUS, int(status)])
+
+
 def set_setting(setting_type: int, value: int) -> bytes:
     """Set a device setting."""
     return bytes([Command.SET_SETTING, setting_type & 0xFF, value & 0xFF])
