@@ -243,7 +243,9 @@ class BeelineApp(App):
     }
     #prompt {
         width: auto;
+        height: 3;
         padding: 0 1;
+        content-align: left middle;
         color: $accent;
     }
     #command-input {
@@ -259,7 +261,7 @@ class BeelineApp(App):
         height: 1fr;
     }
     #help-panel {
-        width: 44;
+        width: 62;
         display: none;
         border-left: tall $surface-lighten-2;
         padding: 1 2;
