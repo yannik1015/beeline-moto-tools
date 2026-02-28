@@ -430,6 +430,10 @@ def _int16_be(value: int) -> bytes:
     return struct.pack(">h", value)
 
 
+def _uint16_be(value: int) -> bytes:
+    return struct.pack(">H", value)
+
+
 def _int32_be(value: int) -> bytes:
     return struct.pack(">i", value)
 
@@ -590,10 +594,23 @@ def reboot() -> bytes:
     return bytes([Command.REBOOT])
 
 
-def set_gps_bearing(degrees: float) -> bytes:
-    """Set GPS-derived bearing (same encoding as set_bearing)."""
-    value = max(-32768, min(32767, round(degrees)))
-    return bytes([Command.SET_GPS_BEARING]) + _int16_be(value)
+def set_gps_bearing(degrees: float, accuracy: int = 0, speed: float = 0.0) -> bytes:
+    """Set GPS bearing with accuracy and speed.
+
+    Args:
+        degrees: Bearing in degrees (0-360), encoded as int16 BE.
+        accuracy: GPS accuracy, encoded as uint16 BE.
+        speed: Speed, encoded as int32 BE fixed-point (×100).
+    """
+    bearing = max(-32768, min(32767, round(degrees)))
+    acc = max(0, min(65535, accuracy))
+    spd = max(-2147483648, min(2147483647, round(speed * 100.0)))
+    return (
+        bytes([Command.SET_GPS_BEARING])
+        + _int16_be(bearing)
+        + _uint16_be(acc)
+        + _int32_be(spd)
+    )
 
 
 def set_anticipation_bearing(degrees: float) -> bytes:

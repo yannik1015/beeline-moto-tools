@@ -744,6 +744,11 @@ class BeelineApp(App):
                 )
                 await self.conn.send(proto.set_ride_status(0))
                 await self.conn.send(proto.set_screen_v3(loop, screen))
+                # Send initial nav data to clear the device spinner
+                await self.conn.send(proto.set_route_status(proto.RouteStatus.ON_ROUTE))
+                await self.conn.send(proto.set_gps_bearing(0))
+                await self.conn.send(proto.set_bearing(0))
+                await self.conn.send(proto.set_distance(0))
 
             elif cmd == "end_ride":
                 if not self.conn or not self.conn.is_connected:
