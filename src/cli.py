@@ -1,8 +1,15 @@
-"""Interactive CLI for communicating with a Beeline Moto II."""
+"""Interactive TUI for communicating with a Beeline Moto II."""
 
-import asyncio
 import shlex
-import sys
+import time
+
+from rich.text import Text
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen
+from textual.widgets import Header, Input, RichLog, Static
+from textual import work
 
 from .scanner import find_beelines, scan_all
 from .connection import BeelineConnection
@@ -11,52 +18,50 @@ from .config import load_config, save_last_device, clear_last_device
 
 
 HELP_TEXT = """\
-Beeline Moto II CLI — Commands:
+Connection:
+  scan                       Scan for Beeline devices
+  scan all                   Scan all BLE devices
+  connect [address]          Connect to device
+  disconnect                 Disconnect
+  forget                     Clear saved device
+  battery                    Read battery level
 
-  Connection:
-    scan                       Scan for Beeline devices
-    scan all                   Scan all BLE devices
-    connect [address]          Connect to device (auto-selects if one found)
-    disconnect                 Disconnect
-    forget                     Clear saved device (disable auto-reconnect)
-    battery                    Read battery level
+Device Info:
+  firmware                   Get firmware version
+  hardware                   Get hardware version
+  device_id                  Get device identifier
+  mac                        Get MAC address
+  charge                     Get charge status
 
-  Device Info:
-    firmware                   Get firmware version
-    hardware                   Get hardware version
-    device_id                  Get device unique identifier
-    mac                        Get MAC address
-    charge                     Get charge status
+Navigation:
+  bearing <degrees>          Set compass bearing (0-360)
+  gps_bearing <degrees>      Set GPS-derived bearing
+  distance <meters>          Set distance
+  speed <value>              Set speed
+  speed_limit <value>        Set speed limit
+  screen <name|id>           Set screen
+  junction <type> [exit] [road]  Set junction indicator
+  route_status <status>      Set route status
+  distance_to_dest <meters>  Set distance to destination
+  eta <HH:MM>               Set ETA (24h format)
+  eta clear                  Clear ETA
 
-  Navigation:
-    bearing <degrees>          Set compass bearing (0-360)
-    gps_bearing <degrees>      Set GPS-derived bearing
-    distance <meters>          Set distance
-    speed <value>              Set speed (in display units)
-    speed_limit <value>        Set speed limit
-    screen <name|id>           Set screen (e.g. 'navigation', 'speedometer', 0)
-    junction <type> [exit] [road]  Set junction indicator
-    route_status <status>      Set route status (on_route, off_route_reroute_enabled, ...)
-    distance_to_dest <meters>  Set distance to destination
-    eta <HH:MM>                Set ETA (24h format)
-    eta clear                  Clear ETA
+Ride:
+  start_ride                 Start ride
+  end_ride                   End ride
 
-  Ride:
-    start_ride                 Start ride (current timestamp)
-    end_ride                   End ride
+Misc:
+  backlight <on|off>         Toggle backlight
+  beep [count] [on] [off]    Play beeps
+  phone_battery <0-100>      Set phone battery level
+  reboot                     Reboot device
 
-  Misc:
-    backlight <on|off>         Toggle backlight
-    beep [count] [on] [off]    Play beeps
-    phone_battery <0-100>      Set phone battery level
-    reboot                     Reboot device
+Raw:
+  raw <hex bytes>            Send raw bytes
+  log                        Show RX log
 
-  Raw:
-    raw <hex bytes>            Send raw bytes (e.g. 'raw 09 00 B4')
-    log                        Show RX log
-
-  help                         Show this help
-  quit / exit                  Exit
+help / ?                     Show this help
+quit / exit                  Exit\
 """
 
 
@@ -94,44 +99,135 @@ def parse_route_status(arg: str) -> proto.RouteStatus:
         raise ValueError(f"Unknown route status '{arg}'. Options: {', '.join(names)}")
 
 
-async def main() -> None:
-    conn: BeelineConnection | None = None
-    last_scan: dict[str, "BLEDevice"] = {}  # address -> BLEDevice from last scan
+class HelpScreen(ModalScreen):
+    """Modal screen showing command help."""
 
-    print("Beeline Moto II CLI")
-    print("Type 'help' for commands, 'quit' to exit.\n")
+    BINDINGS = [
+        Binding("escape", "dismiss", "Close"),
+        Binding("enter", "dismiss", "Close"),
+    ]
 
-    # Auto-reconnect to last device
-    config = load_config()
-    last_device = config.get("last_device")
-    if last_device:
+    def compose(self) -> ComposeResult:
+        with Vertical(id="help-container"):
+            yield Static(HELP_TEXT, id="help-text")
+
+
+class BeelineApp(App):
+    """Beeline Moto II TUI."""
+
+    TITLE = "Beeline Moto II"
+
+    CSS = """
+    RichLog {
+        height: 1fr;
+    }
+    #input-bar {
+        height: auto;
+        dock: bottom;
+    }
+    #prompt {
+        width: auto;
+        padding: 0 1;
+        color: $accent;
+    }
+    #command-input {
+        width: 1fr;
+    }
+    HelpScreen {
+        align: center middle;
+    }
+    #help-container {
+        width: 72;
+        height: auto;
+        max-height: 80%;
+    }
+    #help-text {
+        padding: 1 2;
+        background: $surface;
+        border: thick $accent;
+    }
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.conn: BeelineConnection | None = None
+        self.last_scan: dict = {}
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=False)
+        yield RichLog(id="log", highlight=True, markup=True)
+        with Horizontal(id="input-bar"):
+            yield Static("beeline>", id="prompt")
+            yield Input(placeholder="Type a command...", id="command-input")
+
+    def on_mount(self) -> None:
+        self.query_one(Input).focus()
+        self.auto_reconnect()
+
+    # --- Log helpers ---
+
+    def log_tx(self, msg: str) -> None:
+        self.query_one("#log", RichLog).write(Text(f"  → TX: {msg}", style="cyan"))
+
+    def log_rx(self, msg: str) -> None:
+        self.query_one("#log", RichLog).write(Text(f"  ← RX: {msg}", style="green"))
+
+    def log_info(self, msg: str) -> None:
+        self.query_one("#log", RichLog).write(Text(msg, style="yellow"))
+
+    def log_system(self, msg: str) -> None:
+        self.query_one("#log", RichLog).write(Text(msg, style="dim"))
+
+    def log_error(self, msg: str) -> None:
+        self.query_one("#log", RichLog).write(Text(msg, style="red"))
+
+    # --- Callbacks for connection/scanner ---
+
+    def _scanner_log(self, msg: str) -> None:
+        self.log_system(msg)
+
+    def _connection_log(self, msg: str, level: str = "info") -> None:
+        if level == "tx":
+            self.log_tx(msg)
+        elif level == "rx":
+            self.log_rx(msg)
+        elif level == "error":
+            self.log_error(msg)
+        else:
+            self.log_system(msg)
+
+    # --- Auto-reconnect ---
+
+    @work(thread=False)
+    async def auto_reconnect(self) -> None:
+        config = load_config()
+        last_device = config.get("last_device")
+        if not last_device:
+            return
         addr = last_device["address"]
         name = last_device.get("name", addr)
-        print(f"Reconnecting to {name}...")
+        self.log_system(f"Reconnecting to {name}...")
         try:
-            devices = await find_beelines(timeout=5.0)
+            devices = await find_beelines(timeout=5.0, log=self._scanner_log)
             match = next((d for d in devices if d.address == addr), None)
             if match:
-                conn = BeelineConnection(match)
-                await conn.connect()
+                self.conn = BeelineConnection(match, log_callback=self._connection_log)
+                await self.conn.connect()
             else:
-                print(f"Device not found. Starting normally.\n")
+                self.log_system("Device not found. Starting normally.")
         except Exception as e:
-            print(f"Auto-reconnect failed: {e}\n")
+            self.log_error(f"Auto-reconnect failed: {e}")
 
-    while True:
-        try:
-            line = await asyncio.get_event_loop().run_in_executor(
-                None, lambda: input("beeline> ")
-            )
-        except (EOFError, KeyboardInterrupt):
-            print()
-            break
+    # --- Command dispatch ---
 
-        line = line.strip()
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        line = event.value.strip()
+        event.input.clear()
         if not line:
-            continue
+            return
+        await self._dispatch(line)
 
+    async def _dispatch(self, line: str) -> None:
         try:
             parts = shlex.split(line)
         except ValueError:
@@ -141,315 +237,320 @@ async def main() -> None:
         args = parts[1:]
 
         try:
-            # Connection commands
-            if cmd == "help":
-                print(HELP_TEXT)
+            if cmd in ("help", "?"):
+                self.push_screen(HelpScreen())
 
             elif cmd in ("quit", "exit"):
-                break
+                if self.conn and self.conn.is_connected:
+                    await self.conn.disconnect()
+                self.exit()
 
             elif cmd == "scan":
                 if args and args[0].lower() == "all":
-                    devices = await scan_all()
+                    devices = await scan_all(log=self._scanner_log)
                 else:
-                    devices = await find_beelines()
-                last_scan = {d.address: d for d in devices}
+                    devices = await find_beelines(log=self._scanner_log)
+                self.last_scan = {d.address: d for d in devices}
 
             elif cmd == "connect":
-                if conn and conn.is_connected:
-                    print("Already connected. Disconnect first.")
-                    continue
+                if self.conn and self.conn.is_connected:
+                    self.log_error("Already connected. Disconnect first.")
+                    return
                 if args:
-                    addr = last_scan.get(args[0], args[0])
+                    addr = self.last_scan.get(args[0], args[0])
                 else:
-                    # Try saved device first
                     config = load_config()
                     saved = config.get("last_device")
                     if saved:
-                        print(f"Connecting to saved device: {saved.get('name', saved['address'])}...")
-                        devices = await find_beelines(timeout=5.0)
-                        match = next((d for d in devices if d.address == saved["address"]), None)
+                        self.log_system(
+                            f"Connecting to saved device: {saved.get('name', saved['address'])}..."
+                        )
+                        devices = await find_beelines(timeout=5.0, log=self._scanner_log)
+                        match = next(
+                            (d for d in devices if d.address == saved["address"]), None
+                        )
                         if match:
                             addr = match
                         else:
-                            print("Saved device not found. Scanning...")
+                            self.log_system("Saved device not found. Scanning...")
                             if not devices:
-                                print("No Beeline devices found.")
-                                continue
+                                self.log_error("No Beeline devices found.")
+                                return
                             if len(devices) == 1:
                                 addr = devices[0]
-                                print(f"Auto-selecting: {devices[0].name} [{devices[0].address}]")
+                                self.log_info(
+                                    f"Auto-selecting: {devices[0].name} [{devices[0].address}]"
+                                )
                             else:
-                                print("Multiple devices found. Specify address:")
+                                self.log_info("Multiple devices found. Specify address:")
                                 for i, d in enumerate(devices):
-                                    print(f"  {i}: {d.name} [{d.address}]")
-                                continue
+                                    self.log_info(f"  {i}: {d.name} [{d.address}]")
+                                return
                     else:
-                        devices = await find_beelines()
+                        devices = await find_beelines(log=self._scanner_log)
                         if not devices:
-                            print("No Beeline devices found.")
-                            continue
+                            self.log_error("No Beeline devices found.")
+                            return
                         if len(devices) == 1:
                             addr = devices[0]
-                            print(f"Auto-selecting: {devices[0].name} [{devices[0].address}]")
+                            self.log_info(
+                                f"Auto-selecting: {devices[0].name} [{devices[0].address}]"
+                            )
                         else:
-                            print("Multiple devices found. Specify address:")
+                            self.log_info("Multiple devices found. Specify address:")
                             for i, d in enumerate(devices):
-                                print(f"  {i}: {d.name} [{d.address}]")
-                            continue
-                conn = BeelineConnection(addr)
-                await conn.connect()
-                # Save for auto-reconnect
+                                self.log_info(f"  {i}: {d.name} [{d.address}]")
+                            return
+                self.conn = BeelineConnection(addr, log_callback=self._connection_log)
+                await self.conn.connect()
                 if hasattr(addr, "address"):
                     save_last_device(addr.address, addr.name or addr.address)
                 else:
                     save_last_device(str(addr), str(addr))
 
             elif cmd == "disconnect":
-                if conn:
-                    await conn.disconnect()
-                    conn = None
+                if self.conn:
+                    await self.conn.disconnect()
+                    self.conn = None
                 else:
-                    print("Not connected.")
+                    self.log_error("Not connected.")
 
             elif cmd == "forget":
                 clear_last_device()
-                print("Saved device cleared.")
+                self.log_info("Saved device cleared.")
 
             elif cmd == "battery":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                level = await conn.read_battery()
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                level = await self.conn.read_battery()
                 if level is not None:
-                    print(f"Battery: {level}%")
+                    self.log_info(f"Battery: {level}%")
 
-            # Device info
             elif cmd == "firmware":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send_and_wait(proto.get_firmware_version())
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send_and_wait(proto.get_firmware_version())
 
             elif cmd == "hardware":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send_and_wait(proto.get_hardware_version())
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send_and_wait(proto.get_hardware_version())
 
             elif cmd == "device_id":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send_and_wait(proto.get_device_id())
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send_and_wait(proto.get_device_id())
 
             elif cmd == "mac":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send_and_wait(proto.get_mac_address())
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send_and_wait(proto.get_mac_address())
 
             elif cmd == "charge":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send_and_wait(proto.get_charge_status())
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send_and_wait(proto.get_charge_status())
 
-            # Navigation
             elif cmd == "bearing":
                 if not args:
-                    print("Usage: bearing <degrees>")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send(proto.set_bearing(float(args[0])))
+                    self.log_info("Usage: bearing <degrees>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_bearing(float(args[0])))
 
             elif cmd == "gps_bearing":
                 if not args:
-                    print("Usage: gps_bearing <degrees>")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send(proto.set_gps_bearing(float(args[0])))
+                    self.log_info("Usage: gps_bearing <degrees>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_gps_bearing(float(args[0])))
 
             elif cmd == "distance":
                 if not args:
-                    print("Usage: distance <meters>")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send(proto.set_distance(float(args[0])))
+                    self.log_info("Usage: distance <meters>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_distance(float(args[0])))
 
             elif cmd == "speed":
                 if not args:
-                    print("Usage: speed <value>")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send(proto.set_speed(float(args[0])))
+                    self.log_info("Usage: speed <value>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_speed(float(args[0])))
 
             elif cmd == "speed_limit":
                 if not args:
-                    print("Usage: speed_limit <value>")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send(proto.set_speed_limit(float(args[0])))
+                    self.log_info("Usage: speed_limit <value>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_speed_limit(float(args[0])))
 
             elif cmd == "screen":
                 if not args:
-                    print("Usage: screen <name|id>")
-                    print(f"  Options: {', '.join(s.name.lower() for s in proto.Screen)}")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
+                    self.log_info("Usage: screen <name|id>")
+                    self.log_info(
+                        f"  Options: {', '.join(s.name.lower() for s in proto.Screen)}"
+                    )
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
                 screen = parse_screen(args[0])
-                await conn.send(proto.set_screen(screen))
+                await self.conn.send(proto.set_screen(screen))
 
             elif cmd == "junction":
                 if not args:
-                    print("Usage: junction <type> [exit_number] [road_ref]")
-                    print("  Common types: turn_left, turn_right, straight, roundabout_clockwise")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
+                    self.log_info("Usage: junction <type> [exit_number] [road_ref]")
+                    self.log_info(
+                        "  Common types: turn_left, turn_right, straight, roundabout_clockwise"
+                    )
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
                 junc = parse_junction(args[0])
                 exit_num = int(args[1]) if len(args) > 1 else 0
                 road = args[2] if len(args) > 2 else ""
-                await conn.send(proto.set_junction_indicator(junc, exit_num, road))
+                await self.conn.send(proto.set_junction_indicator(junc, exit_num, road))
 
             elif cmd == "route_status":
                 if not args:
-                    print("Usage: route_status <status>")
-                    print(f"  Options: {', '.join(s.name.lower() for s in proto.RouteStatus)}")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
+                    self.log_info("Usage: route_status <status>")
+                    self.log_info(
+                        f"  Options: {', '.join(s.name.lower() for s in proto.RouteStatus)}"
+                    )
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
                 status = parse_route_status(args[0])
-                await conn.send(proto.set_route_status(status))
+                await self.conn.send(proto.set_route_status(status))
 
             elif cmd == "distance_to_dest":
                 if not args:
-                    print("Usage: distance_to_dest <meters>")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send(proto.set_distance_to_destination(float(args[0])))
+                    self.log_info("Usage: distance_to_dest <meters>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_distance_to_destination(float(args[0])))
 
             elif cmd == "eta":
                 if not args:
-                    print("Usage: eta <HH:MM> or 'eta clear'")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
+                    self.log_info("Usage: eta <HH:MM> or 'eta clear'")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
                 if args[0].lower() == "clear":
-                    await conn.send(proto.clear_eta())
+                    await self.conn.send(proto.clear_eta())
                 else:
                     h, m = args[0].split(":")
-                    await conn.send(proto.set_eta(int(h), int(m)))
+                    await self.conn.send(proto.set_eta(int(h), int(m)))
 
-            # Ride
             elif cmd == "start_ride":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                import time
-                await conn.send(proto.set_phone_app_status(proto.PhoneAppStatus.FOREGROUND_OR_RIDING))
-                await conn.send(proto.set_ride_status(int(time.time())))
-                await conn.send(proto.set_screen(proto.Screen.NAVIGATION))
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(
+                    proto.set_phone_app_status(proto.PhoneAppStatus.FOREGROUND_OR_RIDING)
+                )
+                await self.conn.send(proto.set_ride_status(int(time.time())))
+                await self.conn.send(proto.set_screen(proto.Screen.NAVIGATION))
 
             elif cmd == "end_ride":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send(proto.set_ride_status(0))
-                await conn.send(proto.set_screen(proto.Screen.CLOCK))
-                await conn.send(proto.set_phone_app_status(proto.PhoneAppStatus.BACKGROUND))
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_ride_status(0))
+                await self.conn.send(proto.set_screen(proto.Screen.CLOCK))
+                await self.conn.send(
+                    proto.set_phone_app_status(proto.PhoneAppStatus.BACKGROUND)
+                )
 
-            # Misc
             elif cmd == "backlight":
                 if not args:
-                    print("Usage: backlight <on|off>")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
+                    self.log_info("Usage: backlight <on|off>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
                 on = args[0].lower() in ("on", "1", "true", "yes")
-                await conn.send(proto.set_backlight(on))
+                await self.conn.send(proto.set_backlight(on))
 
             elif cmd == "beep":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
                 count = int(args[0]) if len(args) > 0 else 1
                 on_dur = int(args[1]) if len(args) > 1 else 50
                 off_dur = int(args[2]) if len(args) > 2 else 50
-                await conn.send(proto.play_beeps(count, on_dur, off_dur))
+                await self.conn.send(proto.play_beeps(count, on_dur, off_dur))
 
             elif cmd == "phone_battery":
                 if not args:
-                    print("Usage: phone_battery <0-100>")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send(proto.set_phone_battery_level(int(args[0])))
+                    self.log_info("Usage: phone_battery <0-100>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_phone_battery_level(int(args[0])))
 
             elif cmd == "reboot":
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
-                await conn.send(proto.reboot())
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.reboot())
 
-            # Raw
             elif cmd == "raw":
                 if not args:
-                    print("Usage: raw <hex bytes> (e.g. 'raw 09 00 B4')")
-                    continue
-                if not conn or not conn.is_connected:
-                    print("Not connected.")
-                    continue
+                    self.log_info("Usage: raw <hex bytes> (e.g. 'raw 09 00 B4')")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
                 hex_str = "".join(args)
                 data = bytes.fromhex(hex_str)
-                print(f"  Sending: {proto.format_command(data)}")
-                await conn.send(data)
+                self.log_info(f"Sending: {proto.format_command(data)}")
+                await self.conn.send(data)
 
             elif cmd == "log":
-                if not conn:
-                    print("Not connected.")
-                    continue
-                if not conn._rx_log:
-                    print("No RX messages logged.")
+                if not self.conn:
+                    self.log_error("Not connected.")
+                    return
+                if not self.conn._rx_log:
+                    self.log_info("No RX messages logged.")
                 else:
-                    for i, msg in enumerate(conn._rx_log):
-                        print(f"  [{i}] {proto.decode_rx(msg)}")
+                    for i, msg in enumerate(self.conn._rx_log):
+                        self.log_info(f"  [{i}] {proto.decode_rx(msg)}")
 
             else:
-                print(f"Unknown command: {cmd}. Type 'help' for options.")
+                self.log_error(f"Unknown command: {cmd}. Type 'help' or '?' for options.")
 
         except Exception as e:
-            print(f"Error: {e}")
-
-    # Cleanup
-    if conn and conn.is_connected:
-        await conn.disconnect()
+            self.log_error(f"Error: {e}")
 
 
 def run() -> None:
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
+    app = BeelineApp()
+    app.run()
 
 
 if __name__ == "__main__":

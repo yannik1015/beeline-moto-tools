@@ -9,15 +9,28 @@ from bleak.backends.device import BLEDevice
 from .protocol import TX_UUID, RX_UUID, BATTERY_UUID, SERVICE_UUID, format_command, decode_rx, get_firmware_version
 
 
+def _default_log(msg: str, level: str = "info") -> None:
+    print(msg)
+
+
 class BeelineConnection:
     """Manages a BLE connection to a Beeline Moto II device."""
 
-    def __init__(self, device: BLEDevice | str):
-        """Initialize with a BLEDevice or address string."""
+    def __init__(
+        self,
+        device: BLEDevice | str,
+        log_callback: Callable[[str, str], None] | None = None,
+    ):
+        """Initialize with a BLEDevice or address string.
+
+        log_callback receives (message, level) where level is one of:
+        "tx", "rx", "info", "error".
+        """
         self._device = device
         self._client: BleakClient | None = None
         self._rx_callbacks: list[Callable[[bytes], None]] = []
         self._rx_log: list[bytes] = []
+        self._log = log_callback or _default_log
 
     @property
     def is_connected(self) -> bool:
@@ -31,29 +44,27 @@ class BeelineConnection:
         """Internal RX notification handler."""
         raw = bytes(data)
         self._rx_log.append(raw)
-        print(f"  ← RX: {decode_rx(raw)}")
+        self._log(decode_rx(raw), "rx")
         for cb in self._rx_callbacks:
             cb(raw)
 
     async def connect(self) -> None:
         """Connect to the device and subscribe to RX notifications."""
-        print(f"Connecting to {self._device}...")
+        self._log(f"Connecting to {self._device}...", "info")
         self._client = BleakClient(self._device)
         await self._client.connect()
-        print(f"Connected. MTU: {self._client.mtu_size}")
+        self._log(f"Connected. MTU: {self._client.mtu_size}", "info")
 
-        # Discover services
         services = self._client.services
-        print("Services:")
+        self._log("Services:", "info")
         for service in services:
-            print(f"  {service.uuid}: {service.description}")
+            self._log(f"  {service.uuid}: {service.description}", "info")
             for char in service.characteristics:
                 props = ", ".join(char.properties)
-                print(f"    {char.uuid}: {char.description} [{props}]")
+                self._log(f"    {char.uuid}: {char.description} [{props}]", "info")
 
-        # Subscribe to RX notifications
         await self._client.start_notify(RX_UUID, self._handle_rx)
-        print(f"Subscribed to RX notifications ({RX_UUID})")
+        self._log(f"Subscribed to RX notifications ({RX_UUID})", "info")
 
         # Query firmware version to wake the device
         await self.send_and_wait(get_firmware_version())
@@ -63,14 +74,14 @@ class BeelineConnection:
         if self._client and self._client.is_connected:
             await self._client.stop_notify(RX_UUID)
             await self._client.disconnect()
-            print("Disconnected.")
+            self._log("Disconnected.", "info")
         self._client = None
 
     async def send(self, data: bytes) -> None:
         """Send a command to the TX characteristic."""
         if not self.is_connected:
             raise RuntimeError("Not connected")
-        print(f"  → TX: {format_command(data)}")
+        self._log(format_command(data), "tx")
         await self._client.write_gatt_char(TX_UUID, data, response=False)
 
     async def send_and_wait(self, data: bytes, timeout: float = 2.0) -> bytes | None:
@@ -89,7 +100,7 @@ class BeelineConnection:
             await self.send(data)
             return await asyncio.wait_for(response, timeout=timeout)
         except asyncio.TimeoutError:
-            print("  (no response within timeout)")
+            self._log("(no response within timeout)", "error")
             return None
         finally:
             self._rx_callbacks.remove(on_response)
@@ -102,7 +113,7 @@ class BeelineConnection:
             data = await self._client.read_gatt_char(BATTERY_UUID)
             return data[0] if data else None
         except Exception as e:
-            print(f"  Battery read failed: {e}")
+            self._log(f"Battery read failed: {e}", "error")
             return None
 
     async def __aenter__(self):
