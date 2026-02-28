@@ -61,6 +61,28 @@ class DeviceManager:
     def clear_scanned(self) -> None:
         self.devices = [d for d in self.devices if d.state != DeviceState.SCANNED]
 
+    def forget(self, address: str) -> None:
+        self.devices = [d for d in self.devices if d.address != address]
+        self._save()
+
+    def toggle_default(self, address: str) -> None:
+        entry = self._find(address)
+        if not entry:
+            return
+        if entry.is_default:
+            entry.is_default = False
+        else:
+            for d in self.devices:
+                d.is_default = False
+            entry.is_default = True
+        self._save()
+
+    def get_default(self) -> DeviceEntry | None:
+        for d in self.devices:
+            if d.is_default:
+                return d
+        return None
+
     def _load(self) -> None:
         try:
             data = json.loads(self.path.read_text())

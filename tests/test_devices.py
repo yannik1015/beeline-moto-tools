@@ -68,3 +68,78 @@ class TestDeviceManagerScan:
         mgr.clear_scanned()
         assert len(mgr.devices) == 1
         assert mgr.devices[0].address == "DD:EE:FF"
+
+
+class TestDeviceManagerForget:
+    def test_forget_known_device(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Dev", is_beeline=True)
+        mgr.mark_known("AA:BB:CC")
+        mgr.forget("AA:BB:CC")
+        assert len(mgr.devices) == 0
+
+    def test_forget_scanned_device(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Dev", is_beeline=True)
+        mgr.forget("AA:BB:CC")
+        assert len(mgr.devices) == 0
+
+    def test_forget_nonexistent_noop(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.forget("NOPE")  # should not raise
+
+
+class TestDeviceManagerDefault:
+    def test_set_default(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Dev", is_beeline=True)
+        mgr.toggle_default("AA:BB:CC")
+        assert mgr.devices[0].is_default is True
+
+    def test_toggle_default_off(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Dev", is_beeline=True)
+        mgr.toggle_default("AA:BB:CC")
+        mgr.toggle_default("AA:BB:CC")
+        assert mgr.devices[0].is_default is False
+
+    def test_set_default_clears_previous(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Dev1", is_beeline=True)
+        mgr.add_from_scan("DD:EE:FF", "Dev2", is_beeline=True)
+        mgr.toggle_default("AA:BB:CC")
+        mgr.toggle_default("DD:EE:FF")
+        assert mgr._find("AA:BB:CC").is_default is False
+        assert mgr._find("DD:EE:FF").is_default is True
+
+    def test_get_default_device(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        assert mgr.get_default() is None
+        mgr.add_from_scan("AA:BB:CC", "Dev", is_beeline=True)
+        mgr.toggle_default("AA:BB:CC")
+        assert mgr.get_default().address == "AA:BB:CC"
+
+
+class TestDeviceManagerPersistence:
+    def test_save_and_load_known_devices(self, tmp_path):
+        path = tmp_path / "devices.json"
+        mgr = DeviceManager(path=path)
+        mgr.add_from_scan("AA:BB:CC", "Dev1", is_beeline=True)
+        mgr.mark_known("AA:BB:CC")
+        mgr.toggle_default("AA:BB:CC")
+        mgr.add_from_scan("DD:EE:FF", "Dev2", is_beeline=True)  # scanned only
+
+        mgr2 = DeviceManager(path=path)
+        assert len(mgr2.devices) == 1
+        assert mgr2.devices[0].address == "AA:BB:CC"
+        assert mgr2.devices[0].is_default is True
+
+    def test_missing_file_loads_empty(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "nope.json")
+        assert mgr.devices == []
+
+    def test_corrupt_file_loads_empty(self, tmp_path):
+        path = tmp_path / "devices.json"
+        path.write_text("not json")
+        mgr = DeviceManager(path=path)
+        assert mgr.devices == []
