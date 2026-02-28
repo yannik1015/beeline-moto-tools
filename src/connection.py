@@ -54,11 +54,11 @@ class BeelineConnection:
         for cb in self._rx_callbacks:
             cb(raw)
 
-    async def connect(self) -> None:
+    async def connect(self, timeout: float = 10.0) -> None:
         """Connect to the device and subscribe to RX notifications."""
         self._log(f"Connecting to {self._device}...", "info")
         self._client = BleakClient(self._device)
-        await self._client.connect()
+        await self._client.connect(timeout=timeout)
         self._log(f"Connected. MTU: {self._client.mtu_size}", "info")
 
         services = self._client.services

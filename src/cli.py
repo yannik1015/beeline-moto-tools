@@ -385,6 +385,7 @@ class BeelineApp(App):
     async def auto_reconnect(self) -> None:
         default = self.device_manager.get_default()
         if not default:
+            self.devices_visible = True
             return
         self.log_system(f"Reconnecting to {default.name}...")
         try:
@@ -393,7 +394,9 @@ class BeelineApp(App):
             self.conn = conn
             self._refresh_device_list()
         except Exception as e:
-            self.log_error(f"Auto-reconnect failed: {e}")
+            detail = str(e) or type(e).__name__
+            self.log_error(f"Auto-reconnect failed: {detail}")
+            self.devices_visible = True
 
     # --- Device panel handlers ---
 
@@ -436,7 +439,8 @@ class BeelineApp(App):
             try:
                 await conn.connect()
             except Exception as e:
-                self.log_error(f"Connection failed: {e}")
+                detail = str(e) or type(e).__name__
+                self.log_error(f"Connection failed: {detail}")
                 return
             self.conn = conn
             self.device_manager.mark_known(event.address)
