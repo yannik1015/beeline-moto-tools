@@ -119,6 +119,7 @@ class BeelineApp(App):
 
     BINDINGS = [
         Binding("question_mark", "show_help", "Help", priority=True, show=False),
+        Binding("q", "quit_app", "Quit", priority=True, show=False),
     ]
 
     CSS = """
@@ -136,6 +137,12 @@ class BeelineApp(App):
     }
     #command-input {
         width: 1fr;
+    }
+    #keyhints {
+        text-align: right;
+        color: $text-muted;
+        height: 1;
+        padding: 0 1;
     }
     HelpScreen {
         align: center middle;
@@ -159,6 +166,7 @@ class BeelineApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
+        yield Static("[?] help / [q] quit", id="keyhints")
         yield RichLog(id="log", highlight=True, markup=True)
         with Horizontal(id="input-bar"):
             yield Static("beeline>", id="prompt")
@@ -171,10 +179,18 @@ class BeelineApp(App):
     def action_show_help(self) -> None:
         self.push_screen(HelpScreen())
 
+    async def action_quit_app(self) -> None:
+        if self.conn and self.conn.is_connected:
+            await self.conn.disconnect()
+        self.exit()
+
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.value == "?":
             event.input.clear()
             self.push_screen(HelpScreen())
+        elif event.value == "q":
+            event.input.clear()
+            self.run_worker(self.action_quit_app())
 
     # --- Log helpers ---
 
