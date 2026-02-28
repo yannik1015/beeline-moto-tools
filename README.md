@@ -1,0 +1,53 @@
+# Beeline Moto II CLI
+
+A terminal interface for communicating with the [Beeline Moto II](https://beeline.co/) navigation device over Bluetooth Low Energy.
+
+Built by reverse-engineering the Beeline Android app's BLE protocol. Useful for testing, debugging, and exploring the device's capabilities outside the official app.
+
+## Features
+
+- Scan for and connect to Beeline devices over BLE
+- Send navigation commands: bearing, distance, junctions, speed, ETA, route progress
+- Control rides: start/end rides in arrow or map mode, set ride statistics
+- Query device info: battery, firmware version, hardware version, charge status
+- Control device hardware: backlight, LEDs, audio beeps, screen selection
+- Decode and display incoming device notifications (button presses, screen changes, orientation)
+- Remembers last connected device for quick reconnection
+- Interactive TUI with command history, colour-coded output, and inline help
+
+## Setup
+
+Requires Python 3 and a Bluetooth adapter.
+
+```bash
+pip install -r requirements.txt
+python beeline.py
+```
+
+## Usage
+
+The CLI launches an interactive terminal UI. Type `help` or press `?` to see available commands. Press `q` to quit.
+
+Typical workflow:
+
+```
+scan                        # Find nearby Beeline devices
+connect <address>           # Connect to a device
+battery                     # Check battery level
+start_ride arrow            # Begin a ride in arrow navigation mode
+bearing 180                 # Point south
+junction turn_right 50      # Show right turn in 50m
+end_ride                    # Finish the ride
+```
+
+## Protocol
+
+Communication uses a custom GATT service. Commands are sent as byte sequences over a TX characteristic, and the device responds with notifications on an RX characteristic.
+
+Protocol details are documented in `apk-analysis/gatt-profile.md`, derived from decompiling the official Android app.
+
+## Tests
+
+```bash
+pytest
+```
