@@ -6,7 +6,7 @@ import time
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Header, Input, RichLog, Static
 from textual import work
@@ -108,7 +108,7 @@ class HelpScreen(ModalScreen):
     ]
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="help-container"):
+        with VerticalScroll(id="help-container"):
             yield Static(HELP_TEXT, id="help-text")
 
 
@@ -116,6 +116,10 @@ class BeelineApp(App):
     """Beeline Moto II TUI."""
 
     TITLE = "Beeline Moto II"
+
+    BINDINGS = [
+        Binding("question_mark", "show_help", "Help", priority=True, show=False),
+    ]
 
     CSS = """
     RichLog {
@@ -163,6 +167,14 @@ class BeelineApp(App):
     def on_mount(self) -> None:
         self.query_one(Input).focus()
         self.auto_reconnect()
+
+    def action_show_help(self) -> None:
+        self.push_screen(HelpScreen())
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.value == "?":
+            event.input.clear()
+            self.push_screen(HelpScreen())
 
     # --- Log helpers ---
 
