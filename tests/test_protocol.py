@@ -199,6 +199,7 @@ class TestDecodeRx:
         result = proto.decode_rx(bytes([0x04, 0x05, 0x01, 0x02, 0x04]))
         assert "BUTTON_PRESS_SHORT" in result
         assert "screen=BATTERY" in result
+        assert "button=DOWN" in result
 
     def test_button_press_long_legacy(self):
         # Legacy 4-byte: BUTTON_PRESS_LONG=6, from=0 (NAVIGATION), to=5 (RIDE_SUMMARY)

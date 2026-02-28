@@ -468,6 +468,14 @@ class UserEvent(enum.IntEnum):
     REQUEST_START_RIDE = 11
 
 
+class Button(enum.IntEnum):
+    """Physical button direction."""
+    UP = 1
+    RIGHT = 2
+    DOWN = 4
+    LEFT = 8
+
+
 class ChargeStatus(enum.IntEnum):
     """Battery charge status."""
     DISCHARGING = 0
@@ -551,6 +559,7 @@ def decode_rx(data: bytes) -> str:
                 loop = _enum_name(ScreenLoop, data[2])
                 if loop not in ("NONE", "IDLE"):
                     detail += f" loop={loop}"
+                detail += f" button={_enum_name(Button, data[4])}"
             elif len(data) >= 4:
                 # Legacy format: [from_screen, to_screen]
                 detail += f" from={_enum_name(Screen, data[2])} to={_enum_name(Screen, data[3])}"
