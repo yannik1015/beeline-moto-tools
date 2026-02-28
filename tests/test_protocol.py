@@ -379,3 +379,25 @@ class TestSetDestinations:
         # First chunk is PartialStart, second is PartialComplete
         assert packets[0][1] == proto._r9_header(5, 1)
         assert packets[1][1] == proto._r9_header(5, 3)
+
+
+class TestSetRouteProgressIndeterminate:
+    def test_returns_five_bytes(self):
+        assert proto.set_route_progress_indeterminate() == bytes(
+            [0x1A, 0xFF, 0xFF, 0xFF, 0xFF]
+        )
+
+
+class TestSetNavigationScreen:
+    def test_next_waypoint(self):
+        assert proto.set_navigation_screen(proto.NavOverlay.NEXT_WAYPOINT) == bytes(
+            [0x0D, 0x00, 0x02]
+        )
+
+    def test_distance(self):
+        assert proto.set_navigation_screen(proto.NavOverlay.DISTANCE) == bytes(
+            [0x0D, 0x00, 0x00]
+        )
+
+    def test_default_is_distance(self):
+        assert proto.set_navigation_screen() == bytes([0x0D, 0x00, 0x00])

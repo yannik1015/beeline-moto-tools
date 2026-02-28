@@ -82,12 +82,29 @@ SET_BEARING(0)                              → [0x09, 0x00, 0x00]
 SET_DISTANCE(0)                             → [0x08, 0x00, 0x00, 0x00, 0x00]
 ```
 
-## Still to investigate
+## Fix: indeterminate progress + overlay transition
 
-- The real app (not test tool) orchestrates ride start through `zc/c.java` method `E()` which calls a device ride coordinator (`this.B.e()`). The coordinator factory and its `e()` method haven't been fully traced — may send additional commands.
-- The `ba/b.java` method `b()` calls `k(NEXT_WAYPOINT)` which sends `ShowNavigationScreenV2(NEXT_WAYPOINT)` then waits 3 seconds then sends `ShowNavigationScreenV2(DISTANCE)`. This is the real app's overlay transition, not the test tool's. May need to replicate this timed sequence.
-- The real app has continuous GPS updates flowing — the device may need ongoing data, not just initial zeros.
-- Possible firmware version mismatch: V3 screen format works to enter navigation, V2 overlay format (`ShowNavigationScreenV2`) doesn't. The device may need a mix of V2 and V3 commands.
+Two missing commands identified by tracing the production APK's ride coordinator (`zc/c.java` → `e9/` package) and ride mode controller (`ba/b.java`):
+
+1. **SET_ROUTE_PROGRESS(0xFF)** — The production app initializes an "indeterminate" progress state via `[0x1A, 0xFF, 0xFF, 0xFF, 0xFF]` (class `s9/b.java`) before entering navigation. This was never sent.
+
+2. **3-second overlay transition** — `ba/b.java` method `k()` sends `ShowNavigationScreenV2(NEXT_WAYPOINT)` → waits 3s → `ShowNavigationScreenV2(DISTANCE)`. This replaces the separate `SET_NAVIGATION_OVERLAY` call which didn't clear the spinner.
+
+### Final `start_ride` sequence
+
+```
+SET_PHONE_APP_STATUS(FOREGROUND_OR_RIDING)  → [0x28, 0x00]
+SET_ROUTE_PROGRESS(indeterminate)           → [0x1A, 0xFF, 0xFF, 0xFF, 0xFF]
+SET_SCREEN(NAVIGATION)                      → [0x0D, 0x00]  (V2 2-byte)
+SET_RIDE_STATUS(1)                          → [0x16, 0x00, 0x00, 0x00, 0x01]
+ShowNavigationScreenV2(NEXT_WAYPOINT)       → [0x0D, 0x00, 0x02]
+  <3 second wait>
+ShowNavigationScreenV2(DISTANCE)            → [0x0D, 0x00, 0x00]
+SET_ROUTE_STATUS(ON_ROUTE)                  → [0x1B, 0x00]
+SET_GPS_BEARING(0, 0, 0)                    → [0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+SET_BEARING(0)                              → [0x09, 0x00, 0x00]
+SET_DISTANCE(0)                             → [0x08, 0x00, 0x00, 0x00, 0x00]
+```
 
 ## Key APK source files
 
