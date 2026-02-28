@@ -1,6 +1,7 @@
 """Interactive TUI for communicating with a Beeline Moto II."""
 
 import shlex
+import textwrap
 import time
 
 from rich.text import Text
@@ -431,9 +432,9 @@ class BeelineApp(App):
             elif cmd == "screen":
                 if not args:
                     self.log_info("Usage: screen <name|id>")
-                    self.log_info(
-                        f"  Options: {', '.join(s.name.lower() for s in proto.Screen)}"
-                    )
+                    opts = ", ".join(s.name.lower() for s in proto.Screen)
+                    for line in textwrap.wrap(f"  Options: {opts}", width=72, subsequent_indent="    "):
+                        self.log_info(line)
                     return
                 if not self.conn or not self.conn.is_connected:
                     self.log_error("Not connected.")
@@ -459,9 +460,9 @@ class BeelineApp(App):
             elif cmd == "route_status":
                 if not args:
                     self.log_info("Usage: route_status <status>")
-                    self.log_info(
-                        f"  Options: {', '.join(s.name.lower() for s in proto.RouteStatus)}"
-                    )
+                    opts = ", ".join(s.name.lower() for s in proto.RouteStatus)
+                    for line in textwrap.wrap(f"  Options: {opts}", width=72, subsequent_indent="    "):
+                        self.log_info(line)
                     return
                 if not self.conn or not self.conn.is_connected:
                     self.log_error("Not connected.")
