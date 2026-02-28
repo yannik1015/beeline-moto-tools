@@ -267,6 +267,165 @@ class Junction(enum.IntEnum):
     DOG_LEG_RIGHT_LEFT = 0x102B
 
 
+# ---------------------------------------------------------------------------
+# Protobuf encoding helpers (manual, no protobuf package required)
+# ---------------------------------------------------------------------------
+
+def _encode_varint(value: int) -> bytes:
+    """Encode an unsigned integer as a protobuf varint."""
+    if value < 0:
+        raise ValueError("varint must be non-negative")
+    parts = []
+    while value > 0x7F:
+        parts.append((value & 0x7F) | 0x80)
+        value >>= 7
+    parts.append(value & 0x7F)
+    return bytes(parts)
+
+
+def _encode_sint32(value: int) -> bytes:
+    """Encode a signed int32 using zigzag encoding, then varint."""
+    zigzag = (value << 1) ^ (value >> 31)
+    return _encode_varint(zigzag & 0xFFFFFFFF)
+
+
+def _encode_field_varint(field_number: int, value: int) -> bytes:
+    """Encode a varint protobuf field (wire type 0)."""
+    tag = (field_number << 3) | 0  # wire type 0 = varint
+    return _encode_varint(tag) + _encode_varint(value)
+
+
+def _encode_field_bytes(field_number: int, data: bytes) -> bytes:
+    """Encode a length-delimited protobuf field (wire type 2)."""
+    tag = (field_number << 3) | 2  # wire type 2 = length-delimited
+    return _encode_varint(tag) + _encode_varint(len(data)) + data
+
+
+def _encode_field_string(field_number: int, text: str) -> bytes:
+    """Encode a string protobuf field (wire type 2, UTF-8)."""
+    return _encode_field_bytes(field_number, text.encode("utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Protobuf framing layer (r9 chunking for SET_POLYLINE / SET_DESTINATIONS)
+# ---------------------------------------------------------------------------
+
+PROTO_CHUNK_SIZE = 19  # BLE MTU 23 - 3 ATT overhead - 1 header byte
+
+
+class _TransmissionType(enum.IntEnum):
+    SINGLE = 0
+    PARTIAL_START = 1
+    PARTIAL_CONTINUE = 2
+    PARTIAL_COMPLETE = 3
+
+
+class _MessageType(enum.IntEnum):
+    MAP = 0
+    FEATURE = 1
+    COMMAND = 2
+    ELEVATION_OVERVIEW = 3
+    CLIMB_OVERVIEW = 4
+    DESTINATION = 5
+
+
+def _r9_header(message_type: int, transmission_type: int) -> int:
+    """Build the r9 header byte: (message_type << 4) | transmission_type."""
+    return ((message_type & 0x0F) << 4) | (transmission_type & 0x0F)
+
+
+def _end_of_transmission_proto() -> bytes:
+    """Encode a Command { type = END_OF_TRANSMISSION (1) } protobuf message."""
+    return _encode_field_varint(1, 1)
+
+
+def frame_protobuf(
+    command: Command,
+    message_type: int,
+    proto_bytes: bytes,
+) -> list[bytes]:
+    """Frame a protobuf payload into BLE write packets.
+
+    Returns a list of byte arrays, each ready to write to the TX characteristic.
+    The final entry is an END_OF_TRANSMISSION Command message.
+    """
+    cmd_byte = int(command)
+    packets: list[bytes] = []
+
+    if len(proto_bytes) <= PROTO_CHUNK_SIZE:
+        header = _r9_header(message_type, _TransmissionType.SINGLE)
+        packets.append(bytes([cmd_byte, header]) + proto_bytes)
+    else:
+        chunks = [
+            proto_bytes[i : i + PROTO_CHUNK_SIZE]
+            for i in range(0, len(proto_bytes), PROTO_CHUNK_SIZE)
+        ]
+        for idx, chunk in enumerate(chunks):
+            if idx == 0:
+                tt = _TransmissionType.PARTIAL_START
+            elif idx == len(chunks) - 1:
+                tt = _TransmissionType.PARTIAL_COMPLETE
+            else:
+                tt = _TransmissionType.PARTIAL_CONTINUE
+            header = _r9_header(message_type, tt)
+            packets.append(bytes([cmd_byte, header]) + chunk)
+
+    # END_OF_TRANSMISSION
+    eot_payload = _end_of_transmission_proto()
+    eot_header = _r9_header(_MessageType.COMMAND, _TransmissionType.SINGLE)
+    packets.append(bytes([cmd_byte, eot_header]) + eot_payload)
+
+    return packets
+
+
+# ---------------------------------------------------------------------------
+# SET_DESTINATIONS (0x2B) — protobuf DestinationList
+# ---------------------------------------------------------------------------
+
+def _encode_destination_item(type_: int, id_: int, name: str) -> bytes:
+    """Encode a DestinationItem protobuf message."""
+    data = b""
+    if type_ != 0:
+        data += _encode_field_varint(1, type_)
+    if id_ != 0:
+        data += _encode_field_varint(2, id_)
+    if name:
+        data += _encode_field_string(3, name)
+    return data
+
+
+def _encode_destination_list(destinations: list[tuple[int, int, str]]) -> bytes:
+    """Encode a DestinationList protobuf message.
+
+    Each destination is (type, id, name) where type: 0=None, 1=Location, 2=Route.
+    """
+    data = b""
+    for type_, id_, name in destinations:
+        item = _encode_destination_item(type_, id_, name)
+        data += _encode_field_bytes(1, item)  # field 1 = repeated locations
+    return data
+
+
+def set_destinations(destinations: list[tuple[int, int, str]]) -> list[bytes]:
+    """Build framed BLE packets for SET_DESTINATIONS.
+
+    Args:
+        destinations: list of (type, id, name) tuples.
+            type: 0=None, 1=Location, 2=Route
+            id: destination identifier
+            name: display name
+
+    Returns:
+        List of byte arrays to write sequentially to the TX characteristic.
+    """
+    proto_bytes = _encode_destination_list(destinations)
+    return frame_protobuf(
+        Command.SET_DESTINATIONS,
+        _MessageType.DESTINATION,
+        proto_bytes,
+    )
+
+
 def _int16_be(value: int) -> bytes:
     return struct.pack(">h", value)
 
@@ -460,13 +619,13 @@ def set_current_ride_stats(
     avg_speed_100: int = 0,
     moving_time_s: int = 0,
 ) -> bytes:
-    """Set current ride statistics. APK uses little-endian for these fields."""
+    """Set current ride statistics."""
     data = bytes([Command.SET_CURRENT_RIDE_STATS])
-    data += _int32_le(distance_m)
-    data += _int32_le(elevation_m)
-    data += _int32_le(avg_speed_100)
+    data += _int32_be(distance_m)
+    data += _int32_be(elevation_m)
+    data += _int32_be(avg_speed_100)
     if moving_time_s:
-        data += _uint32_le(moving_time_s & 0xFFFFFFFF)
+        data += _uint32_be(moving_time_s & 0xFFFFFFFF)
     return data
 
 

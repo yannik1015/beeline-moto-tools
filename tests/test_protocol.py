@@ -226,3 +226,156 @@ class TestDecodeRx:
         assert "NOTIFICATION_SCREEN_CHANGE" in result
         assert "RECONNECTED" in result
         assert "DISMISSED_DUE_TO_TIMEOUT" in result
+
+
+class TestEncodeVarint:
+    def test_zero(self):
+        assert proto._encode_varint(0) == bytes([0x00])
+
+    def test_one(self):
+        assert proto._encode_varint(1) == bytes([0x01])
+
+    def test_127(self):
+        assert proto._encode_varint(127) == bytes([0x7F])
+
+    def test_128(self):
+        assert proto._encode_varint(128) == bytes([0x80, 0x01])
+
+    def test_300(self):
+        # 300 = 0b100101100 → varint: 0xAC 0x02
+        assert proto._encode_varint(300) == bytes([0xAC, 0x02])
+
+    def test_16384(self):
+        # 16384 = 0x4000 → varint: 0x80 0x80 0x01
+        assert proto._encode_varint(16384) == bytes([0x80, 0x80, 0x01])
+
+
+class TestEncodeFieldVarint:
+    def test_field1_value1(self):
+        # field 1, wire type 0 → tag = 0x08, value 1 → 0x01
+        assert proto._encode_field_varint(1, 1) == bytes([0x08, 0x01])
+
+    def test_field2_value5(self):
+        # field 2, wire type 0 → tag = 0x10, value 5 → 0x05
+        assert proto._encode_field_varint(2, 5) == bytes([0x10, 0x05])
+
+
+class TestEncodeFieldString:
+    def test_simple(self):
+        # field 3, wire type 2 → tag = 0x1A, length 4, "Home"
+        result = proto._encode_field_string(3, "Home")
+        assert result == bytes([0x1A, 0x04]) + b"Home"
+
+
+class TestR9Header:
+    def test_single_destination(self):
+        # message_type=5 (Destination), transmission_type=0 (Single)
+        assert proto._r9_header(5, 0) == 0x50
+
+    def test_partial_start_feature(self):
+        # message_type=1 (Feature), transmission_type=1 (PartialStart)
+        assert proto._r9_header(1, 1) == 0x11
+
+    def test_command_single(self):
+        # message_type=2 (Command), transmission_type=0 (Single)
+        assert proto._r9_header(2, 0) == 0x20
+
+
+class TestFrameProtobuf:
+    def test_single_packet(self):
+        """Small payload fits in one packet (plus EOT)."""
+        payload = bytes([0x08, 0x01])  # field 1 = 1
+        packets = proto.frame_protobuf(
+            proto.Command.SET_DESTINATIONS, 5, payload
+        )
+        assert len(packets) == 2  # data + EOT
+
+        # First packet: [cmd=0x2B] [header=0x50 (dest/single)] [payload]
+        assert packets[0] == bytes([0x2B, 0x50, 0x08, 0x01])
+
+        # Second packet: EOT — [cmd=0x2B] [header=0x20 (command/single)] [command proto]
+        assert packets[1][0] == 0x2B
+        assert packets[1][1] == 0x20  # command message type, single
+
+    def test_multi_packet_chunking(self):
+        """Payload larger than 19 bytes gets chunked."""
+        payload = bytes(range(40))  # 40 bytes → 3 chunks (19 + 19 + 2)
+        packets = proto.frame_protobuf(
+            proto.Command.SET_DESTINATIONS, 5, payload
+        )
+        # 3 data chunks + 1 EOT = 4 packets
+        assert len(packets) == 4
+
+        # Check transmission types in headers
+        assert packets[0][1] == proto._r9_header(5, 1)  # PartialStart
+        assert packets[1][1] == proto._r9_header(5, 2)  # PartialContinue
+        assert packets[2][1] == proto._r9_header(5, 3)  # PartialComplete
+        assert packets[3][1] == proto._r9_header(2, 0)  # EOT (Command/Single)
+
+        # Verify chunk sizes: cmd(1) + header(1) + chunk
+        assert len(packets[0]) == 2 + 19
+        assert len(packets[1]) == 2 + 19
+        assert len(packets[2]) == 2 + 2  # remaining 2 bytes
+
+    def test_exact_chunk_boundary(self):
+        """Payload exactly 19 bytes → single packet."""
+        payload = bytes(19)
+        packets = proto.frame_protobuf(
+            proto.Command.SET_DESTINATIONS, 5, payload
+        )
+        assert len(packets) == 2  # single + EOT
+        assert packets[0][1] == proto._r9_header(5, 0)  # Single
+
+    def test_two_chunks(self):
+        """Payload of 20 bytes → 2 chunks (19 + 1)."""
+        payload = bytes(20)
+        packets = proto.frame_protobuf(
+            proto.Command.SET_DESTINATIONS, 5, payload
+        )
+        assert len(packets) == 3  # 2 data + EOT
+        assert packets[0][1] == proto._r9_header(5, 1)  # PartialStart
+        assert packets[1][1] == proto._r9_header(5, 3)  # PartialComplete (no Continue)
+
+
+class TestSetDestinations:
+    def test_single_destination(self):
+        """Single destination encodes to a small protobuf, fits in one packet."""
+        packets = proto.set_destinations([(1, 1, "Home")])
+        assert len(packets) == 2  # data + EOT
+
+        # First packet starts with SET_DESTINATIONS command byte
+        assert packets[0][0] == 0x2B
+
+        # Header should be Destination/Single
+        assert packets[0][1] == 0x50
+
+        # Decode the protobuf payload manually:
+        # DestinationList { locations: [ DestinationItem { type=1, id=1, name="Home" } ] }
+        # Inner: field1(varint 1) + field2(varint 1) + field3(string "Home")
+        #   = 08 01 10 01 1A 04 "Home"
+        # Outer: field1(bytes <inner>)
+        #   = 0A <len> <inner>
+        inner = bytes([0x08, 0x01, 0x10, 0x01, 0x1A, 0x04]) + b"Home"
+        outer = bytes([0x0A, len(inner)]) + inner
+        expected = bytes([0x2B, 0x50]) + outer
+        assert packets[0] == expected
+
+    def test_empty_list(self):
+        """Empty destination list still sends EOT."""
+        packets = proto.set_destinations([])
+        assert len(packets) == 2  # empty data + EOT
+        # Empty protobuf = 0 bytes payload
+        assert packets[0] == bytes([0x2B, 0x50])  # cmd + header, no payload
+
+    def test_multiple_destinations(self):
+        """Multiple destinations encode into DestinationList, may need chunking."""
+        packets = proto.set_destinations([
+            (1, 1, "Home"),
+            (1, 2, "Work"),
+        ])
+        # 22 bytes payload > 19 byte chunk limit → 2 data chunks + EOT
+        assert len(packets) == 3
+        assert packets[0][0] == 0x2B
+        # First chunk is PartialStart, second is PartialComplete
+        assert packets[0][1] == proto._r9_header(5, 1)
+        assert packets[1][1] == proto._r9_header(5, 3)

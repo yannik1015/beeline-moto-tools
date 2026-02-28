@@ -54,6 +54,10 @@ Navigation:
   time_remaining <HH:MM>     Set time remaining
   notification <type> [dur]  Show notification screen
 
+Protobuf:
+  destination <name>         Send a test destination
+  destinations <n1> [n2]...  Send multiple destinations
+
 Ride:
   start_ride [arrow|map]     Start ride (default: arrow)
   end_ride                   End ride
@@ -652,6 +656,32 @@ class BeelineApp(App):
                 notif = parse_notification(args[0])
                 dur = float(args[1]) if len(args) > 1 else 3.0
                 await self.conn.send(proto.set_notification_screen(notif, dur))
+
+            elif cmd == "destination":
+                if not args:
+                    self.log_info("Usage: destination <name>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                name = " ".join(args)
+                packets = proto.set_destinations([(1, 1, name)])
+                self.log_info(f"Sending destination: {name} ({len(packets)} packets)")
+                await self.conn.send_framed(packets)
+
+            elif cmd == "destinations":
+                if not args:
+                    self.log_info("Usage: destinations <name1> [name2] ...")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                dests = [(1, i + 1, name) for i, name in enumerate(args)]
+                packets = proto.set_destinations(dests)
+                self.log_info(
+                    f"Sending {len(dests)} destination(s) ({len(packets)} packets)"
+                )
+                await self.conn.send_framed(packets)
 
             elif cmd == "start_ride":
                 if not self.conn or not self.conn.is_connected:

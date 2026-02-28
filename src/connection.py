@@ -84,6 +84,11 @@ class BeelineConnection:
         self._log(format_command(data), "tx")
         await self._client.write_gatt_char(TX_UUID, data, response=False)
 
+    async def send_framed(self, packets: list[bytes]) -> None:
+        """Send a sequence of framed protobuf packets to the TX characteristic."""
+        for packet in packets:
+            await self.send(packet)
+
     async def send_and_wait(self, data: bytes, timeout: float = 2.0) -> bytes | None:
         """Send a command and wait for the first RX response."""
         if not self.is_connected:
