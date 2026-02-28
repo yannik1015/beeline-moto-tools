@@ -7,6 +7,7 @@ import sys
 from .scanner import find_beelines, scan_all
 from .connection import BeelineConnection
 from . import protocol as proto
+from .config import load_config, save_last_device, clear_last_device
 
 
 HELP_TEXT = """\
@@ -98,6 +99,24 @@ async def main() -> None:
 
     print("Beeline Moto II CLI")
     print("Type 'help' for commands, 'quit' to exit.\n")
+
+    # Auto-reconnect to last device
+    config = load_config()
+    last_device = config.get("last_device")
+    if last_device:
+        addr = last_device["address"]
+        name = last_device.get("name", addr)
+        print(f"Reconnecting to {name}...")
+        try:
+            devices = await find_beelines(timeout=5.0)
+            match = next((d for d in devices if d.address == addr), None)
+            if match:
+                conn = BeelineConnection(match)
+                await conn.connect()
+            else:
+                print(f"Device not found. Starting normally.\n")
+        except Exception as e:
+            print(f"Auto-reconnect failed: {e}\n")
 
     while True:
         try:
@@ -312,13 +331,17 @@ async def main() -> None:
                     print("Not connected.")
                     continue
                 import time
+                await conn.send(proto.set_phone_app_status(proto.PhoneAppStatus.FOREGROUND_OR_RIDING))
                 await conn.send(proto.set_ride_status(int(time.time())))
+                await conn.send(proto.set_screen(proto.Screen.NAVIGATION))
 
             elif cmd == "end_ride":
                 if not conn or not conn.is_connected:
                     print("Not connected.")
                     continue
                 await conn.send(proto.set_ride_status(0))
+                await conn.send(proto.set_screen(proto.Screen.CLOCK))
+                await conn.send(proto.set_phone_app_status(proto.PhoneAppStatus.BACKGROUND))
 
             # Misc
             elif cmd == "backlight":
