@@ -40,7 +40,7 @@ Navigation:
   speed <value>              Set speed
   speed_limit <value>        Set speed limit
   screen <name|id>           Set screen
-  junction <type> [exit] [road]  Set junction indicator
+  junction <type> [exit]     Set junction indicator
   route_status <status>      Set route status
   distance_to_dest <meters>  Set distance to destination
   eta <HH:MM>               Set ETA (24h format)
@@ -60,8 +60,8 @@ Raw:
   raw <hex bytes>            Send raw bytes
   log                        Show RX log
 
-help / ?                     Show this help
-quit / exit                  Exit\
+  help / ?                   Show this help
+  quit / exit                Exit\
 """
 
 
@@ -497,7 +497,10 @@ class BeelineApp(App):
                     proto.set_phone_app_status(proto.PhoneAppStatus.FOREGROUND_OR_RIDING)
                 )
                 await self.conn.send(proto.set_ride_status(int(time.time())))
-                await self.conn.send(proto.set_screen(proto.Screen.NAVIGATION))
+                await self.conn.send(proto.set_screen_v3(
+                    proto.ScreenLoop.ARROW_NAVIGATION,
+                    proto.LoopScreen.ARROW_NAVIGATION,
+                ))
 
             elif cmd == "end_ride":
                 if not self.conn or not self.conn.is_connected:

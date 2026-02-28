@@ -313,6 +313,11 @@ def set_screen(screen: Screen) -> bytes:
     return bytes([Command.SET_SCREEN, int(screen)])
 
 
+def set_screen_v3(loop: ScreenLoop, screen: LoopScreen) -> bytes:
+    """Set the active screen (V3 format with loop type)."""
+    return bytes([Command.SET_SCREEN, int(loop), int(screen)])
+
+
 def set_navigation_overlay(overlay: NavOverlay, duration_10ms: int = 0) -> bytes:
     """Set navigation overlay. Duration is in units of 10ms."""
     return bytes([Command.SET_NAVIGATION_OVERLAY, int(overlay), duration_10ms & 0xFF])
