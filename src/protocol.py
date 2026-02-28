@@ -279,6 +279,14 @@ def _uint32_be(value: int) -> bytes:
     return struct.pack(">I", value)
 
 
+def _int32_le(value: int) -> bytes:
+    return struct.pack("<i", value)
+
+
+def _uint32_le(value: int) -> bytes:
+    return struct.pack("<I", value)
+
+
 def set_bearing(degrees: float) -> bytes:
     """Set compass bearing in degrees (0-360)."""
     value = max(-32768, min(32767, round(degrees)))
@@ -433,6 +441,70 @@ def set_anticipation_bearing(degrees: float) -> bytes:
     """Set look-ahead bearing (same encoding as set_bearing)."""
     value = max(-32768, min(32767, round(degrees)))
     return bytes([Command.SET_ANTICIPATION_BEARING]) + _int16_be(value)
+
+
+def set_route_progress(progress: float) -> bytes:
+    """Set route progress (0.0 to 1.0). Sent as single byte 0-100."""
+    value = max(0, min(100, round(progress * 100)))
+    return bytes([Command.SET_ROUTE_PROGRESS, value])
+
+
+def set_waypoint_info(current: int, total: int) -> bytes:
+    """Set waypoint info (current index and total count)."""
+    return bytes([Command.SET_WAYPOINT_INFO, current & 0xFF, total & 0xFF])
+
+
+def set_current_ride_stats(
+    distance_m: int,
+    elevation_m: int = 0,
+    avg_speed_100: int = 0,
+    moving_time_s: int = 0,
+) -> bytes:
+    """Set current ride statistics. APK uses little-endian for these fields."""
+    data = bytes([Command.SET_CURRENT_RIDE_STATS])
+    data += _int32_le(distance_m)
+    data += _int32_le(elevation_m)
+    data += _int32_le(avg_speed_100)
+    if moving_time_s:
+        data += _uint32_le(moving_time_s & 0xFFFFFFFF)
+    return data
+
+
+def set_notification_screen(notification: NotificationType, duration_secs: float = 3.0) -> bytes:
+    """Show a notification screen. Duration in seconds (stored as tenths)."""
+    duration_tenths = max(0, min(255, round(duration_secs * 10)))
+    return bytes([Command.SET_NOTIFICATION_SCREEN, int(notification), duration_tenths])
+
+
+def set_end_ride_button(visible: bool) -> bytes:
+    """Show or hide the end ride button on device."""
+    return bytes([Command.SET_END_RIDE_BUTTON, 0x01 if visible else 0x00])
+
+
+def set_time_remaining(hours: int, minutes: int) -> bytes:
+    """Set time remaining to destination."""
+    return bytes([Command.SET_TIME_REMAINING, hours & 0xFF, minutes & 0xFF])
+
+
+class MovingState(enum.IntEnum):
+    STATIONARY = 0
+    MOVING = 1
+
+
+def set_moving_state(state: MovingState) -> bytes:
+    """Set moving state."""
+    return bytes([Command.SET_MOVING_STATE, int(state)])
+
+
+def set_led(effect: int, r: int, g: int, b: int, count: int = 1, transition: int = 0) -> bytes:
+    """Set LED effect with RGB color."""
+    return bytes([
+        Command.SET_LED,
+        effect & 0xFF,
+        r & 0xFF, g & 0xFF, b & 0xFF,
+        count & 0xFF,
+        transition & 0xFF,
+    ])
 
 
 def format_command(data: bytes) -> str:

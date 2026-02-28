@@ -37,24 +37,37 @@ Device Info:
 Navigation:
   bearing <degrees>          Set compass bearing (0-360)
   gps_bearing <degrees>      Set GPS-derived bearing
+  anticipation <degrees>     Set look-ahead bearing
   distance <meters>          Set distance
   speed <value>              Set speed
   speed_limit <value>        Set speed limit
-  screen <name|id>           Set screen
+  screen <name|id>           Set screen (V2)
+  screen_v3 <loop> <screen>  Set screen (V3 loop+screen)
+  nav_overlay <type> [dur]   Set navigation overlay
   junction <type> [exit]     Set junction indicator
   route_status <status>      Set route status
+  route_progress <0-100>     Set route progress percent
   distance_to_dest <meters>  Set distance to destination
+  waypoint <current> <total> Set waypoint info
   eta <HH:MM>               Set ETA (24h format)
   eta clear                  Clear ETA
+  time_remaining <HH:MM>     Set time remaining
+  notification <type> [dur]  Show notification screen
 
 Ride:
   start_ride [arrow|map]     Start ride (default: arrow)
   end_ride                   End ride
+  app_status <fg|bg>         Set phone app status
+  moving_state <state>       Set moving state
+  end_ride_button <on|off>   Show/hide end ride button
+  ride_stats <dist> [elev] [spd] [time]  Set ride statistics
 
 Misc:
   backlight <on|off>         Toggle backlight
   beep [count] [on] [off]    Play beeps
+  led <fx> <r> <g> <b>       Set LED effect + color
   phone_battery <0-100>      Set phone battery level
+  setting <type> <value>     Set device setting
   reboot                     Reboot device
 
 Raw:
@@ -88,6 +101,76 @@ def parse_junction(arg: str) -> proto.Junction:
     except KeyError:
         names = [j.name.lower() for j in proto.Junction]
         raise ValueError(f"Unknown junction '{arg}'. Options: {', '.join(names)}")
+
+
+def parse_screen_loop(arg: str) -> proto.ScreenLoop:
+    """Parse screen loop name or ID."""
+    try:
+        return proto.ScreenLoop(int(arg))
+    except (ValueError, KeyError):
+        pass
+    name = arg.upper().replace("-", "_").replace(" ", "_")
+    try:
+        return proto.ScreenLoop[name]
+    except KeyError:
+        names = [s.name.lower() for s in proto.ScreenLoop]
+        raise ValueError(f"Unknown screen loop '{arg}'. Options: {', '.join(names)}")
+
+
+def parse_loop_screen(arg: str) -> proto.LoopScreen:
+    """Parse loop screen name or ID."""
+    try:
+        return proto.LoopScreen(int(arg))
+    except (ValueError, KeyError):
+        pass
+    name = arg.upper().replace("-", "_").replace(" ", "_")
+    try:
+        return proto.LoopScreen[name]
+    except KeyError:
+        names = [s.name.lower() for s in proto.LoopScreen]
+        raise ValueError(f"Unknown loop screen '{arg}'. Options: {', '.join(names)}")
+
+
+def parse_nav_overlay(arg: str) -> proto.NavOverlay:
+    """Parse navigation overlay name or ID."""
+    try:
+        return proto.NavOverlay(int(arg))
+    except (ValueError, KeyError):
+        pass
+    name = arg.upper().replace("-", "_").replace(" ", "_")
+    try:
+        return proto.NavOverlay[name]
+    except KeyError:
+        names = [s.name.lower() for s in proto.NavOverlay]
+        raise ValueError(f"Unknown overlay '{arg}'. Options: {', '.join(names)}")
+
+
+def parse_notification(arg: str) -> proto.NotificationType:
+    """Parse notification type name or ID."""
+    try:
+        return proto.NotificationType(int(arg))
+    except (ValueError, KeyError):
+        pass
+    name = arg.upper().replace("-", "_").replace(" ", "_")
+    try:
+        return proto.NotificationType[name]
+    except KeyError:
+        names = [s.name.lower() for s in proto.NotificationType]
+        raise ValueError(f"Unknown notification '{arg}'. Options: {', '.join(names)}")
+
+
+def parse_moving_state(arg: str) -> proto.MovingState:
+    """Parse moving state name or ID."""
+    try:
+        return proto.MovingState(int(arg))
+    except (ValueError, KeyError):
+        pass
+    name = arg.upper().replace("-", "_").replace(" ", "_")
+    try:
+        return proto.MovingState[name]
+    except KeyError:
+        names = [s.name.lower() for s in proto.MovingState]
+        raise ValueError(f"Unknown moving state '{arg}'. Options: {', '.join(names)}")
 
 
 def parse_route_status(arg: str) -> proto.RouteStatus:
@@ -402,6 +485,15 @@ class BeelineApp(App):
                     return
                 await self.conn.send(proto.set_gps_bearing(float(args[0])))
 
+            elif cmd == "anticipation":
+                if not args:
+                    self.log_info("Usage: anticipation <degrees>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_anticipation_bearing(float(args[0])))
+
             elif cmd == "distance":
                 if not args:
                     self.log_info("Usage: distance <meters>")
@@ -442,6 +534,34 @@ class BeelineApp(App):
                 screen = parse_screen(args[0])
                 await self.conn.send(proto.set_screen(screen))
 
+            elif cmd == "screen_v3":
+                if len(args) < 2:
+                    self.log_info("Usage: screen_v3 <loop> <screen>")
+                    loops = ", ".join(s.name.lower() for s in proto.ScreenLoop)
+                    screens = ", ".join(s.name.lower() for s in proto.LoopScreen)
+                    self.log_info(f"  Loops: {loops}")
+                    self.log_info(f"  Screens: {screens}")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                loop = parse_screen_loop(args[0])
+                scr = parse_loop_screen(args[1])
+                await self.conn.send(proto.set_screen_v3(loop, scr))
+
+            elif cmd == "nav_overlay":
+                if not args:
+                    self.log_info("Usage: nav_overlay <type> [duration_10ms]")
+                    opts = ", ".join(s.name.lower() for s in proto.NavOverlay)
+                    self.log_info(f"  Options: {opts}")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                overlay = parse_nav_overlay(args[0])
+                dur = int(args[1]) if len(args) > 1 else 0
+                await self.conn.send(proto.set_navigation_overlay(overlay, dur))
+
             elif cmd == "junction":
                 if not args:
                     self.log_info("Usage: junction <type> [exit_number] [road_ref]")
@@ -470,6 +590,15 @@ class BeelineApp(App):
                 status = parse_route_status(args[0])
                 await self.conn.send(proto.set_route_status(status))
 
+            elif cmd == "route_progress":
+                if not args:
+                    self.log_info("Usage: route_progress <0-100>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_route_progress(float(args[0]) / 100.0))
+
             elif cmd == "distance_to_dest":
                 if not args:
                     self.log_info("Usage: distance_to_dest <meters>")
@@ -491,6 +620,38 @@ class BeelineApp(App):
                 else:
                     h, m = args[0].split(":")
                     await self.conn.send(proto.set_eta(int(h), int(m)))
+
+            elif cmd == "time_remaining":
+                if not args:
+                    self.log_info("Usage: time_remaining <HH:MM>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                h, m = args[0].split(":")
+                await self.conn.send(proto.set_time_remaining(int(h), int(m)))
+
+            elif cmd == "waypoint":
+                if len(args) < 2:
+                    self.log_info("Usage: waypoint <current> <total>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_waypoint_info(int(args[0]), int(args[1])))
+
+            elif cmd == "notification":
+                if not args:
+                    self.log_info("Usage: notification <type> [duration_secs]")
+                    opts = ", ".join(s.name.lower() for s in proto.NotificationType)
+                    self.log_info(f"  Options: {opts}")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                notif = parse_notification(args[0])
+                dur = float(args[1]) if len(args) > 1 else 3.0
+                await self.conn.send(proto.set_notification_screen(notif, dur))
 
             elif cmd == "start_ride":
                 if not self.conn or not self.conn.is_connected:
@@ -521,6 +682,56 @@ class BeelineApp(App):
                     proto.set_phone_app_status(proto.PhoneAppStatus.BACKGROUND)
                 )
 
+            elif cmd == "app_status":
+                if not args:
+                    self.log_info("Usage: app_status <foreground|background>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                s = args[0].lower()
+                if s in ("fg", "foreground", "riding"):
+                    status = proto.PhoneAppStatus.FOREGROUND_OR_RIDING
+                elif s in ("bg", "background"):
+                    status = proto.PhoneAppStatus.BACKGROUND
+                else:
+                    self.log_error("Use 'foreground'/'fg' or 'background'/'bg'.")
+                    return
+                await self.conn.send(proto.set_phone_app_status(status))
+
+            elif cmd == "moving_state":
+                if not args:
+                    self.log_info("Usage: moving_state <stationary|moving>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                state = parse_moving_state(args[0])
+                await self.conn.send(proto.set_moving_state(state))
+
+            elif cmd == "end_ride_button":
+                if not args:
+                    self.log_info("Usage: end_ride_button <on|off>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                visible = args[0].lower() in ("on", "1", "true", "yes", "show")
+                await self.conn.send(proto.set_end_ride_button(visible))
+
+            elif cmd == "ride_stats":
+                if not args:
+                    self.log_info("Usage: ride_stats <distance_m> [elevation_m] [avg_speed] [moving_time_s]")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                dist = int(args[0])
+                elev = int(args[1]) if len(args) > 1 else 0
+                spd = int(float(args[2]) * 100) if len(args) > 2 else 0
+                time_s = int(args[3]) if len(args) > 3 else 0
+                await self.conn.send(proto.set_current_ride_stats(dist, elev, spd, time_s))
+
             elif cmd == "backlight":
                 if not args:
                     self.log_info("Usage: backlight <on|off>")
@@ -548,6 +759,28 @@ class BeelineApp(App):
                     self.log_error("Not connected.")
                     return
                 await self.conn.send(proto.set_phone_battery_level(int(args[0])))
+
+            elif cmd == "led":
+                if len(args) < 4:
+                    self.log_info("Usage: led <effect> <r> <g> <b> [count] [transition]")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                fx = int(args[0])
+                r, g, b = int(args[1]), int(args[2]), int(args[3])
+                count = int(args[4]) if len(args) > 4 else 1
+                trans = int(args[5]) if len(args) > 5 else 0
+                await self.conn.send(proto.set_led(fx, r, g, b, count, trans))
+
+            elif cmd == "setting":
+                if len(args) < 2:
+                    self.log_info("Usage: setting <type> <value>")
+                    return
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                await self.conn.send(proto.set_setting(int(args[0]), int(args[1])))
 
             elif cmd == "reboot":
                 if not self.conn or not self.conn.is_connected:
