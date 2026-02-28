@@ -167,40 +167,61 @@ class TestDecodeRx:
     def test_empty(self):
         assert proto.decode_rx(b"") == "<empty>"
 
-    def test_screen_change_resolves_name(self):
-        # USER_TRIGGERED_EVENT=4, SCREEN_CHANGE=3, screen=1 (SPEEDOMETER)
+    def test_screen_change_legacy_format(self):
+        # Legacy 3-byte: USER_TRIGGERED_EVENT=4, SCREEN_CHANGE=3, screen=1 (SPEEDOMETER)
         result = proto.decode_rx(bytes([0x04, 0x03, 0x01]))
         assert "SCREEN_CHANGE" in result
         assert "SPEEDOMETER" in result
 
-    def test_button_press_resolves_from_and_to_screens(self):
-        # BUTTON_PRESS_SHORT=5, from=1 (SPEEDOMETER), to=2 (CLOCK)
+    def test_screen_change_v3_format(self):
+        # V3 4-byte: loop=IDLE(1), screen=BATTERY(2)
+        result = proto.decode_rx(bytes([0x04, 0x03, 0x01, 0x02]))
+        assert "SCREEN_CHANGE" in result
+        assert "screen=BATTERY" in result
+        assert "loop=" not in result  # IDLE is suppressed
+
+    def test_screen_change_v3_non_idle_loop(self):
+        # V3 4-byte: loop=TRACKING(3), screen=SPEEDOMETER(8)
+        result = proto.decode_rx(bytes([0x04, 0x03, 0x03, 0x08]))
+        assert "SCREEN_CHANGE" in result
+        assert "screen=SPEEDOMETER" in result
+        assert "loop=TRACKING" in result
+
+    def test_button_press_legacy_format(self):
+        # Legacy 4-byte: BUTTON_PRESS_SHORT=5, from=1 (SPEEDOMETER), to=2 (CLOCK)
         result = proto.decode_rx(bytes([0x04, 0x05, 0x01, 0x02]))
         assert "BUTTON_PRESS_SHORT" in result
         assert "from=SPEEDOMETER" in result
         assert "to=CLOCK" in result
 
-    def test_button_press_long_screens(self):
-        # BUTTON_PRESS_LONG=6, from=0 (NAVIGATION), to=5 (RIDE_SUMMARY)
+    def test_button_press_v3_format(self):
+        # V3 5-byte: loop=IDLE(1), screen=BATTERY(2), direction=4
+        result = proto.decode_rx(bytes([0x04, 0x05, 0x01, 0x02, 0x04]))
+        assert "BUTTON_PRESS_SHORT" in result
+        assert "screen=BATTERY" in result
+
+    def test_button_press_long_legacy(self):
+        # Legacy 4-byte: BUTTON_PRESS_LONG=6, from=0 (NAVIGATION), to=5 (RIDE_SUMMARY)
         result = proto.decode_rx(bytes([0x04, 0x06, 0x00, 0x05]))
         assert "BUTTON_PRESS_LONG" in result
         assert "from=NAVIGATION" in result
         assert "to=RIDE_SUMMARY" in result
 
     def test_button_press_unknown_screen(self):
-        # Unknown screen value falls back to number
+        # Unknown screen value falls back to number (legacy format)
         result = proto.decode_rx(bytes([0x04, 0x05, 0x01, 0xFF]))
         assert "from=SPEEDOMETER" in result
         assert "to=255" in result
 
     def test_screen_change_unknown_screen(self):
-        # Unknown screen value falls back to number
+        # Unknown screen value falls back to number (legacy format)
         result = proto.decode_rx(bytes([0x04, 0x03, 0xFF]))
         assert "SCREEN_CHANGE" in result
         assert "255" in result
 
     def test_notification_screen_change_resolves(self):
-        # NOTIFICATION_SCREEN_CHANGE=9, screen=4 (BATTERY_INFO)
-        result = proto.decode_rx(bytes([0x04, 0x09, 0x04, 0x01]))
+        # NOTIFICATION_SCREEN_CHANGE=9, type=RECONNECTED(9), reason=DISMISSED_DUE_TO_TIMEOUT(2)
+        result = proto.decode_rx(bytes([0x04, 0x09, 0x09, 0x02]))
         assert "NOTIFICATION_SCREEN_CHANGE" in result
-        assert "BATTERY_INFO" in result
+        assert "RECONNECTED" in result
+        assert "DISMISSED_DUE_TO_TIMEOUT" in result

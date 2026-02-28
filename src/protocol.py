@@ -106,6 +106,88 @@ class Screen(enum.IntEnum):
     UNKNOWN = 40
 
 
+class ScreenLoop(enum.IntEnum):
+    """V3 firmware screen-loop type (da.d.b — byte[2] of 5-byte events)."""
+    NONE = 0
+    IDLE = 1
+    IDLE_DISCONNECTED = 2
+    TRACKING = 3
+    ARROW_NAVIGATION = 4
+    MAP_NAVIGATION = 5
+    SETTING = 6
+    TEST = 7
+
+
+class LoopScreen(enum.IntEnum):
+    """V3 firmware screen within a loop (da.d.c — byte[3] of 5-byte events).
+
+    Different numbering from the legacy Screen enum.
+    """
+    NONE = 0
+    HOME = 1
+    BATTERY = 2
+    ENTERING_SETTINGS_MENU = 3
+    CLOCK = 4
+    ARROW_NAVIGATION = 5
+    MAP_NAVIGATION = 6
+    JOURNEY_INFORMATION = 7
+    SPEEDOMETER = 8
+    TRACKING = 9
+    MANUAL_PAUSE = 10
+    DISTANCE_STATISTICS = 11
+    TIME_STATISTICS = 12
+    RIDE_SUMMARY = 13
+    CONFIRM_END_RIDE = 14
+    REROUTE_ERROR = 15
+    SETTINGS_ABOUT = 16
+    SETTINGS_LEGAL = 17
+    SETTINGS_UNPAIR = 18
+    SETTINGS_PAIRED_WITH = 19
+    SETTINGS_UNPAIR_CONFIRMATION = 20
+    SETTINGS_EXIT = 21
+    SETTINGS_FIRMWARE_VERSION = 22
+    SETTINGS_LEGAL_FCC = 23
+    SETTINGS_LEGAL_CE = 24
+    SETTINGS_LEGAL_CONTACT = 25
+    ADJUST_BRIGHTNESS = 26
+    ORIENTATION_ALIGNMENT = 27
+    START_RIDE = 38
+    ELEVATION_OVERVIEW = 40
+    DESTINATIONS_MENU = 41
+    PREVIOUS_SCREEN = 192
+
+
+class NotificationType(enum.IntEnum):
+    """Notification type for NOTIFICATION_SCREEN_CHANGE (da.b)."""
+    NONE = 0
+    LOW_BATTERY = 1
+    CHARGING = 2
+    SAD_FACE = 3
+    HAPPY_FACE = 4
+    RESUME_RIDE = 5
+    STOP_RIDE = 6
+    PAUSE_RIDE = 7
+    CONNECTION_LOST = 8
+    RECONNECTED = 9
+    ONBOARDING_END_RIDE = 10
+    ONBOARDING_STOP_RIDE = 11
+    ONBOARDING_ROAD_RATE_POSITIVE = 12
+    ONBOARDING_ROAD_RATE_NEGATIVE = 13
+    OOBE_GREETING = 14
+    MABEL = 15
+    LOCATION_PERMISSION_REQUIRED = 16
+    LOCATION_SERVICES_REQUIRED = 17
+    CLIMB_COMPLETE = 18
+
+
+class DismissReason(enum.IntEnum):
+    """Notification dismiss reason (da.b.a)."""
+    DISPLAYED = 0
+    DISMISSED_BY_USER = 1
+    DISMISSED_DUE_TO_TIMEOUT = 2
+    DISMISSED_AS_NO_LONGER_RELEVANT = 3
+
+
 class NavOverlay(enum.IntEnum):
     DISTANCE = 0
     NONE = 1
@@ -448,14 +530,30 @@ def decode_rx(data: bytes) -> str:
         except ValueError:
             event_name = f"UNKNOWN({data[1]})"
         detail = f" → {event_name}"
-        if data[1] == UserEvent.SCREEN_CHANGE and len(data) >= 3:
-            detail += f" screen={_enum_name(Screen, data[2])}"
+        if data[1] == UserEvent.SCREEN_CHANGE:
+            if len(data) >= 4:
+                # V3 format: [loop_type, screen]
+                detail += f" screen={_enum_name(LoopScreen, data[3])}"
+                loop = _enum_name(ScreenLoop, data[2])
+                if loop not in ("NONE", "IDLE"):
+                    detail += f" loop={loop}"
+            elif len(data) >= 3:
+                # Legacy format: [screen]
+                detail += f" screen={_enum_name(Screen, data[2])}"
         elif data[1] == UserEvent.NOTIFICATION_SCREEN_CHANGE and len(data) >= 4:
-            detail += f" screen={_enum_name(Screen, data[2])} reason={data[3]}"
+            detail += f" type={_enum_name(NotificationType, data[2])} reason={_enum_name(DismissReason, data[3])}"
         elif data[1] == UserEvent.BACKLIGHT_CHANGE and len(data) >= 3:
             detail += f" on={bool(data[2])}"
-        elif data[1] in (UserEvent.BUTTON_PRESS_SHORT, UserEvent.BUTTON_PRESS_LONG) and len(data) >= 4:
-            detail += f" from={_enum_name(Screen, data[2])} to={_enum_name(Screen, data[3])}"
+        elif data[1] in (UserEvent.BUTTON_PRESS_SHORT, UserEvent.BUTTON_PRESS_LONG):
+            if len(data) >= 5:
+                # V3 format: [loop_type, screen, direction]
+                detail += f" screen={_enum_name(LoopScreen, data[3])}"
+                loop = _enum_name(ScreenLoop, data[2])
+                if loop not in ("NONE", "IDLE"):
+                    detail += f" loop={loop}"
+            elif len(data) >= 4:
+                # Legacy format: [from_screen, to_screen]
+                detail += f" from={_enum_name(Screen, data[2])} to={_enum_name(Screen, data[3])}"
 
     elif rx_type == RxNotification.POWER_STATUS and len(data) >= 5:
         percentage = data[1]
