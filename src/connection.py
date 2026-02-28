@@ -36,6 +36,12 @@ class BeelineConnection:
     def is_connected(self) -> bool:
         return self._client is not None and self._client.is_connected
 
+    @property
+    def address(self) -> str:
+        if hasattr(self._device, "address"):
+            return self._device.address
+        return str(self._device)
+
     def on_rx(self, callback: Callable[[bytes], None]) -> None:
         """Register a callback for RX notifications."""
         self._rx_callbacks.append(callback)

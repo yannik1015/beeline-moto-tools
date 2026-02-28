@@ -26,3 +26,16 @@ class TestLogCallback:
 
         captured = capsys.readouterr()
         assert decode_rx(b"\x01\x03\x04\x00\x01") in captured.out
+
+
+class TestAddressProperty:
+    def test_address_from_string(self):
+        conn = BeelineConnection("AA:BB:CC:DD:EE:FF")
+        assert conn.address == "AA:BB:CC:DD:EE:FF"
+
+    def test_address_from_ble_device(self):
+        """BLEDevice has an .address attribute; connection should expose it."""
+        class FakeDevice:
+            address = "11:22:33:44:55:66"
+        conn = BeelineConnection(FakeDevice())
+        assert conn.address == "11:22:33:44:55:66"
