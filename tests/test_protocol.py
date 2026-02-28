@@ -159,9 +159,48 @@ class TestFormatCommand:
 
 class TestDecodeRx:
     def test_firmware_response(self):
-        result = proto.decode_rx(bytes([0x01]) + b"1.2.3")
-        assert "GET_FIRMWARE_VERSION" in result
-        assert "1.2.3" in result
+        # RX type 1 = FIRMWARE_VERSION, payload: major=1, minor=0, build=3
+        result = proto.decode_rx(bytes([0x01, 0x01, 0x00, 0x00, 0x03]))
+        assert "FIRMWARE_VERSION" in result
+        assert "1.0.3" in result
 
     def test_empty(self):
         assert proto.decode_rx(b"") == "<empty>"
+
+    def test_screen_change_resolves_name(self):
+        # USER_TRIGGERED_EVENT=4, SCREEN_CHANGE=3, screen=1 (SPEEDOMETER)
+        result = proto.decode_rx(bytes([0x04, 0x03, 0x01]))
+        assert "SCREEN_CHANGE" in result
+        assert "SPEEDOMETER" in result
+
+    def test_button_press_resolves_from_and_to_screens(self):
+        # BUTTON_PRESS_SHORT=5, from=1 (SPEEDOMETER), to=2 (CLOCK)
+        result = proto.decode_rx(bytes([0x04, 0x05, 0x01, 0x02]))
+        assert "BUTTON_PRESS_SHORT" in result
+        assert "from=SPEEDOMETER" in result
+        assert "to=CLOCK" in result
+
+    def test_button_press_long_screens(self):
+        # BUTTON_PRESS_LONG=6, from=0 (NAVIGATION), to=5 (RIDE_SUMMARY)
+        result = proto.decode_rx(bytes([0x04, 0x06, 0x00, 0x05]))
+        assert "BUTTON_PRESS_LONG" in result
+        assert "from=NAVIGATION" in result
+        assert "to=RIDE_SUMMARY" in result
+
+    def test_button_press_unknown_screen(self):
+        # Unknown screen value falls back to number
+        result = proto.decode_rx(bytes([0x04, 0x05, 0x01, 0xFF]))
+        assert "from=SPEEDOMETER" in result
+        assert "to=255" in result
+
+    def test_screen_change_unknown_screen(self):
+        # Unknown screen value falls back to number
+        result = proto.decode_rx(bytes([0x04, 0x03, 0xFF]))
+        assert "SCREEN_CHANGE" in result
+        assert "255" in result
+
+    def test_notification_screen_change_resolves(self):
+        # NOTIFICATION_SCREEN_CHANGE=9, screen=4 (BATTERY_INFO)
+        result = proto.decode_rx(bytes([0x04, 0x09, 0x04, 0x01]))
+        assert "NOTIFICATION_SCREEN_CHANGE" in result
+        assert "BATTERY_INFO" in result

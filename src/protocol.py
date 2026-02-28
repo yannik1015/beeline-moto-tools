@@ -405,6 +405,14 @@ class OrientationState(enum.IntEnum):
     MAGNETIC_CALIBRATING = 6
 
 
+def _enum_name(enum_cls: type, value: int) -> str:
+    """Resolve an int to an enum member name, or return the raw value."""
+    try:
+        return enum_cls(value).name
+    except ValueError:
+        return str(value)
+
+
 def decode_rx(data: bytes) -> str:
     """Decode an RX notification from the device."""
     if not data:
@@ -441,13 +449,13 @@ def decode_rx(data: bytes) -> str:
             event_name = f"UNKNOWN({data[1]})"
         detail = f" → {event_name}"
         if data[1] == UserEvent.SCREEN_CHANGE and len(data) >= 3:
-            detail += f" screen={data[2]}"
+            detail += f" screen={_enum_name(Screen, data[2])}"
         elif data[1] == UserEvent.NOTIFICATION_SCREEN_CHANGE and len(data) >= 4:
-            detail += f" screen={data[2]} reason={data[3]}"
+            detail += f" screen={_enum_name(Screen, data[2])} reason={data[3]}"
         elif data[1] == UserEvent.BACKLIGHT_CHANGE and len(data) >= 3:
             detail += f" on={bool(data[2])}"
         elif data[1] in (UserEvent.BUTTON_PRESS_SHORT, UserEvent.BUTTON_PRESS_LONG) and len(data) >= 4:
-            detail += f" screen={data[2]} dir={data[3]}"
+            detail += f" from={_enum_name(Screen, data[2])} to={_enum_name(Screen, data[3])}"
 
     elif rx_type == RxNotification.POWER_STATUS and len(data) >= 5:
         percentage = data[1]
