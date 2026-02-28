@@ -31,6 +31,36 @@ class DeviceManager:
         self.devices: list[DeviceEntry] = []
         self._load()
 
+    def _find(self, address: str) -> DeviceEntry | None:
+        for d in self.devices:
+            if d.address == address:
+                return d
+        return None
+
+    def add_from_scan(self, address: str, name: str, is_beeline: bool) -> DeviceEntry:
+        existing = self._find(address)
+        if existing:
+            existing.name = name
+            return existing
+        entry = DeviceEntry(
+            address=address,
+            name=name,
+            state=DeviceState.SCANNED,
+            is_default=False,
+            is_beeline=is_beeline,
+        )
+        self.devices.append(entry)
+        return entry
+
+    def mark_known(self, address: str) -> None:
+        entry = self._find(address)
+        if entry:
+            entry.state = DeviceState.KNOWN
+            self._save()
+
+    def clear_scanned(self) -> None:
+        self.devices = [d for d in self.devices if d.state != DeviceState.SCANNED]
+
     def _load(self) -> None:
         try:
             data = json.loads(self.path.read_text())

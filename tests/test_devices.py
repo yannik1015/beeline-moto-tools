@@ -30,3 +30,41 @@ class TestDeviceEntry:
             is_beeline=False,
         )
         assert entry.is_beeline is False
+
+
+class TestDeviceManagerScan:
+    def test_add_from_scan_new_device(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Moto II", is_beeline=True)
+        assert len(mgr.devices) == 1
+        assert mgr.devices[0].address == "AA:BB:CC"
+        assert mgr.devices[0].state == DeviceState.SCANNED
+
+    def test_add_from_scan_updates_existing_scanned(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Old Name", is_beeline=True)
+        mgr.add_from_scan("AA:BB:CC", "New Name", is_beeline=True)
+        assert len(mgr.devices) == 1
+        assert mgr.devices[0].name == "New Name"
+
+    def test_add_from_scan_does_not_demote_known(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Moto II", is_beeline=True)
+        mgr.mark_known("AA:BB:CC")
+        mgr.add_from_scan("AA:BB:CC", "Moto II", is_beeline=True)
+        assert mgr.devices[0].state == DeviceState.KNOWN
+
+    def test_add_multiple_devices(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Dev1", is_beeline=True)
+        mgr.add_from_scan("DD:EE:FF", "Dev2", is_beeline=False)
+        assert len(mgr.devices) == 2
+
+    def test_clear_scanned_removes_only_scanned(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Scanned", is_beeline=True)
+        mgr.add_from_scan("DD:EE:FF", "Known", is_beeline=True)
+        mgr.mark_known("DD:EE:FF")
+        mgr.clear_scanned()
+        assert len(mgr.devices) == 1
+        assert mgr.devices[0].address == "DD:EE:FF"
