@@ -8,13 +8,14 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.reactive import reactive
-from textual.widgets import Header, Input, RichLog, Static
+from textual.widgets import Header, Input, ListView, RichLog, Static
 from textual import work
 
 from .scanner import find_beelines, scan_all
 from .connection import BeelineConnection
 from . import protocol as proto
-from .config import load_config, save_last_device, clear_last_device
+from .devices import DeviceManager
+from .devices_panel import DevicesPanel
 from .suggester import CommandSuggester
 from .history import CommandHistory
 
@@ -230,6 +231,7 @@ class BeelineApp(App):
 
     BINDINGS = [
         Binding("question_mark", "show_help", "Help", priority=True, show=False),
+        Binding("slash", "toggle_devices", "Devices", priority=True, show=False),
         Binding("q", "quit_app", "Quit", priority=True, show=False),
     ]
 
@@ -270,17 +272,23 @@ class BeelineApp(App):
     """
 
     help_visible: reactive[bool] = reactive(False)
+    devices_visible: reactive[bool] = reactive(False)
 
     def __init__(self):
         super().__init__()
         self.conn: BeelineConnection | None = None
         self.last_scan: dict = {}
         self.history = CommandHistory()
+        self.device_manager = DeviceManager()
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
-        yield Static(Text("[?] toggle help / [q] quit"), id="keyhints")
+        yield Static(
+            Text("[/] toggle devices / [?] toggle help / [q] quit"),
+            id="keyhints",
+        )
         with Horizontal(id="main-area"):
+            yield DevicesPanel(id="devices-panel")
             yield RichLog(id="log", highlight=True, markup=True)
             with VerticalScroll(id="help-panel"):
                 yield Static(Text(HELP_TEXT), id="help-text")
@@ -304,6 +312,29 @@ class BeelineApp(App):
         try:
             panel = self.query_one("#help-panel")
             panel.display = value
+        except Exception:
+            pass
+
+    def action_toggle_devices(self) -> None:
+        self.devices_visible = not self.devices_visible
+
+    def watch_devices_visible(self, value: bool) -> None:
+        try:
+            panel = self.query_one("#devices-panel", DevicesPanel)
+            panel.display = value
+            if value:
+                self._refresh_device_list()
+                panel.query_one("#device-list", ListView).focus()
+            else:
+                self.query_one(CommandInput).focus()
+        except Exception:
+            pass
+
+    def _refresh_device_list(self) -> None:
+        try:
+            panel = self.query_one("#devices-panel", DevicesPanel)
+            connected_addr = self.conn.address if self.conn and self.conn.is_connected else None
+            panel.refresh_devices(self.device_manager.devices, connected_addr)
         except Exception:
             pass
 
