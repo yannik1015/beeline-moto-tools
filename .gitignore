@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+apk-analysis/apk/
+apk-analysis/decompiled/
+*.apk
+.DS_Store

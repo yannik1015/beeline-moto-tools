@@ -1,0 +1,368 @@
+"""Beeline Moto II BLE protocol encoder/decoder.
+
+Encodes commands into byte arrays ready to write to the BLE TX characteristic.
+All multi-byte integers use big-endian (network) byte order.
+"""
+
+import enum
+import struct
+
+
+# GATT UUIDs
+SERVICE_UUID = "C5D70001-C45D-4F12-8693-7EF838E96446"
+TX_UUID = "C5D70002-C45D-4F12-8693-7EF838E96446"  # Phone → Device (write)
+RX_UUID = "C5D70003-C45D-4F12-8693-7EF838E96446"  # Device → Phone (notify)
+BATTERY_UUID = "00002A19-0000-1000-8000-00805F9B34FB"
+
+
+class Command(enum.IntEnum):
+    RESERVED = 0
+    GET_FIRMWARE_VERSION = 1
+    GET_HARDWARE_VERSION = 2
+    GET_DEVICE_UNIQUE_IDENTIFIER = 3
+    GET_CHARGE_STATUS = 4
+    REBOOT = 5
+    SET_GEO_MAGNETICS = 6
+    SET_SETTING = 7
+    SET_DISTANCE = 8
+    SET_BEARING = 9
+    SET_SPEED = 10
+    SET_BACKLIGHT = 11
+    SET_PHONE_BATTERY_LEVEL = 12
+    SET_SCREEN = 13
+    SET_NAVIGATION_OVERLAY = 14
+    FORCE_CALIBRATION = 15
+    GET_CALIBRATION_OFFSET = 16
+    SET_CALIBRATION_OFFSET = 17
+    SET_GPS_BEARING = 18
+    SET_WAYPOINT_INFO = 19
+    SET_CURRENT_RIDE_STATS = 20
+    SET_TOTAL_STATS = 21
+    SET_RIDE_STATUS = 22
+    GET_GYRO_CALIBRATION_STATUS = 23
+    GET_MAC_ADDRESS = 24
+    SET_ANTICIPATION_BEARING = 25
+    SET_ROUTE_PROGRESS = 26
+    SET_ROUTE_STATUS = 27
+    SET_JUNCTION_INDICATOR = 28
+    SET_NOTIFICATION_SCREEN = 29
+    SET_DISTANCE_TO_DESTINATION = 30
+    SET_POLYLINE = 31
+    SET_END_RIDE_BUTTON = 32
+    SET_ETA = 33
+    SET_TIME_REMAINING = 34
+    PLAY_BEEPS = 35
+    SET_MOVING_STATE = 36
+    SET_SPEED_LIMIT = 37
+    SET_LED = 38
+    GET_RIDE_MEAN_PWM = 39
+    SET_PHONE_APP_STATUS = 40
+    SET_ELEVATION_DATA = 41
+    SET_CLIMB_STATE = 42
+    SET_DESTINATIONS = 43
+
+
+class Screen(enum.IntEnum):
+    NAVIGATION = 0
+    SPEEDOMETER = 1
+    CLOCK = 2
+    BACKLIGHT = 3
+    BATTERY_INFO = 4
+    RIDE_SUMMARY = 5
+    END_RIDE_CONFIRMATION = 6
+    WHERE_TO = 7
+    PAIRING_DETAILS = 8
+    UNPAIR_CONFIRMATION = 9
+    CLOCK_DISCONNECTED = 10
+    COMPASS_NORTH_DISCONNECTED = 11
+    BATTERY_INFO_DISCONNECTED = 12
+    UNPAIR_DISCONNECTED = 13
+    UNPAIR_CONFIRMATION_DISCONNECTED = 14
+    BATTERY_INFO_AWAITING_DESTINATION = 15
+    HW_TEST = 16
+    HW_TEST_COMPLETE = 17
+    CALIBRATION = 18
+    CURRENT_STATS = 19
+    SETTINGS_CALIBRATE = 20
+    SETTINGS_UNPAIR = 21
+    SETTINGS_ABOUT = 22
+    SETTINGS_EXIT = 23
+    SETTINGS_FIRMWARE_VERSION = 24
+    SETTINGS_ENTRY = 25
+    SETTINGS_ENTRY_RIDING = 26
+    SETTINGS_ENTRY_IDLE = 27
+    SETTINGS_ENTRY_DISCONNECTED = 28
+    NAVIGATION_ALIGNMENT = 29
+    REROUTING_ERROR = 30
+    RIDE_STATS_DISTANCE = 31
+    RIDE_STATS_TIME = 32
+    SETTINGS_REG_INFO = 33
+    BRIGHTNESS = 34
+    NAVIGATION_MAP = 35
+    RETURN_TO_LAST_SCREEN = 36
+    RIDE_BRIGHTNESS_ADJUST = 37
+    RIDE_JOURNEY_INFO = 38
+    RIDE_MANUAL_PAUSE = 39
+    UNKNOWN = 40
+
+
+class NavOverlay(enum.IntEnum):
+    DISTANCE = 0
+    NONE = 1
+    NEXT_WAYPOINT = 2
+    PREVIOUS_WAYPOINT = 3
+    REROUTING = 4
+
+
+class RouteStatus(enum.IntEnum):
+    ON_ROUTE = 0
+    OFF_ROUTE_REROUTE_ENABLED = 1
+    OFF_ROUTE_REROUTING = 2
+    OFF_ROUTE_REROUTE_DISABLED = 3
+    OFF_ROUTE_REROUTE_CANCELLED = 4
+    OFF_ROUTE_REROUTE_FAILED_GENERIC = 5
+    OFF_ROUTE_REROUTE_FAILED_NO_CONNECTION = 6
+    OFF_ROUTE_REROUTE_FAILED_NO_ROUTES = 7
+
+
+class Junction(enum.IntEnum):
+    """Junction indicator values (NOT ordinals — custom short values)."""
+    NO_JUNCTION = 0x0000
+    ROUNDABOUT_CLOCKWISE = 0x0100
+    ROUNDABOUT_ANTI_CLOCKWISE = 0x0101
+    FORK_LEFT = 0x0200
+    FORK_RIGHT = 0x0201
+    KEEP_LEFT = 0x0300
+    KEEP_RIGHT = 0x0301
+    ARRIVE_STRAIGHT = 0x1000
+    ARRIVE_LEFT = 0x1001
+    ARRIVE_RIGHT = 0x1002
+    DEPART_STRAIGHT = 0x1003
+    DEPART_LEFT = 0x1004
+    DEPART_RIGHT = 0x1005
+    END_OF_ROAD_LEFT = 0x1006
+    END_OF_ROAD_RIGHT = 0x1007
+    FORK_STRAIGHT = 0x1008
+    FORK_SLIGHT_LEFT = 0x1009
+    FORK_SLIGHT_RIGHT = 0x100A
+    TURN_LEFT = 0x100B
+    TURN_RIGHT = 0x100C
+    TURN_SHARP_LEFT = 0x100D
+    TURN_SHARP_RIGHT = 0x100E
+    TURN_SLIGHT_LEFT = 0x100F
+    TURN_SLIGHT_RIGHT = 0x1010
+    STRAIGHT = 0x1011
+    MERGE_LEFT = 0x1012
+    MERGE_RIGHT = 0x1013
+    MERGE_SLIGHT_LEFT = 0x1014
+    MERGE_SLIGHT_RIGHT = 0x1015
+    OFF_RAMP_LEFT = 0x1016
+    OFF_RAMP_RIGHT = 0x1017
+    OFF_RAMP_SLIGHT_LEFT = 0x1018
+    OFF_RAMP_SLIGHT_RIGHT = 0x1019
+    ROUNDABOUT_LHS_LEFT = 0x101A
+    ROUNDABOUT_LHS_RIGHT = 0x101B
+    ROUNDABOUT_LHS_SHARP_LEFT = 0x101C
+    ROUNDABOUT_LHS_SHARP_RIGHT = 0x101D
+    ROUNDABOUT_LHS_SLIGHT_LEFT = 0x101E
+    ROUNDABOUT_LHS_SLIGHT_RIGHT = 0x101F
+    ROUNDABOUT_LHS_STRAIGHT = 0x1020
+    ROUNDABOUT_RHS_LEFT = 0x1021
+    ROUNDABOUT_RHS_RIGHT = 0x1022
+    ROUNDABOUT_RHS_SHARP_LEFT = 0x1023
+    ROUNDABOUT_RHS_SHARP_RIGHT = 0x1024
+    ROUNDABOUT_RHS_SLIGHT_LEFT = 0x1025
+    ROUNDABOUT_RHS_SLIGHT_RIGHT = 0x1026
+    ROUNDABOUT_RHS_STRAIGHT = 0x1027
+    U_TURN_LEFT = 0x1028
+    U_TURN_RIGHT = 0x1029
+    DOG_LEG_LEFT_RIGHT = 0x102A
+    DOG_LEG_RIGHT_LEFT = 0x102B
+
+
+def _int16_be(value: int) -> bytes:
+    return struct.pack(">h", value)
+
+
+def _int32_be(value: int) -> bytes:
+    return struct.pack(">i", value)
+
+
+def _uint32_be(value: int) -> bytes:
+    return struct.pack(">I", value)
+
+
+def set_bearing(degrees: float) -> bytes:
+    """Set compass bearing in degrees (0-360)."""
+    value = max(-32768, min(32767, round(degrees)))
+    return bytes([Command.SET_BEARING]) + _int16_be(value)
+
+
+def set_distance(meters: float) -> bytes:
+    """Set distance in meters."""
+    value = max(-2147483648, min(2147483647, round(meters)))
+    return bytes([Command.SET_DISTANCE]) + _int32_be(value)
+
+
+def set_speed(speed: float) -> bytes:
+    """Set speed (value is multiplied by 100 for fixed-point encoding)."""
+    value = max(-2147483648, min(2147483647, round(speed * 100.0)))
+    return bytes([Command.SET_SPEED]) + _int32_be(value)
+
+
+def set_speed_limit(speed: float) -> bytes:
+    """Set speed limit (same encoding as set_speed)."""
+    value = max(-2147483648, min(2147483647, round(speed * 100.0)))
+    return bytes([Command.SET_SPEED_LIMIT]) + _int32_be(value)
+
+
+def set_backlight(on: bool) -> bytes:
+    """Turn backlight on or off."""
+    return bytes([Command.SET_BACKLIGHT, 0x01 if on else 0x00])
+
+
+def set_screen(screen: Screen) -> bytes:
+    """Set the active screen (V2 simple format)."""
+    return bytes([Command.SET_SCREEN, int(screen)])
+
+
+def set_navigation_overlay(overlay: NavOverlay, duration_10ms: int = 0) -> bytes:
+    """Set navigation overlay. Duration is in units of 10ms."""
+    return bytes([Command.SET_NAVIGATION_OVERLAY, int(overlay), duration_10ms & 0xFF])
+
+
+def set_route_status(status: RouteStatus) -> bytes:
+    """Set route status."""
+    return bytes([Command.SET_ROUTE_STATUS, int(status)])
+
+
+def set_junction_indicator(
+    junction: Junction,
+    exit_number: int = 0,
+    road_ref: str = "",
+) -> bytes:
+    """Set junction/turn indicator."""
+    data = bytes([Command.SET_JUNCTION_INDICATOR])
+    data += _int16_be(int(junction))
+    data += bytes([exit_number & 0xFF])
+    if road_ref:
+        encoded = road_ref[:10].encode("utf-8")
+        data += encoded
+    return data
+
+
+def set_ride_status(timestamp: int) -> bytes:
+    """Start ride with Unix timestamp, or end ride with 0."""
+    return bytes([Command.SET_RIDE_STATUS]) + _uint32_be(timestamp & 0xFFFFFFFF)
+
+
+def set_distance_to_destination(meters: float) -> bytes:
+    """Set remaining distance to destination in meters."""
+    value = max(-2147483648, min(2147483647, round(meters)))
+    return bytes([Command.SET_DISTANCE_TO_DESTINATION]) + _int32_be(value)
+
+
+def set_eta(hour: int, minute: int) -> bytes:
+    """Set ETA (24-hour format). Use hour=0, minute=255 to clear."""
+    return bytes([Command.SET_ETA, hour & 0xFF, minute & 0xFF])
+
+
+def clear_eta() -> bytes:
+    """Clear ETA display."""
+    return bytes([Command.SET_ETA, 0x00, 0xFF])
+
+
+def play_beeps(count: int = 1, on_duration: int = 50, off_duration: int = 50) -> bytes:
+    """Play beeps. Duration values are raw byte values."""
+    return bytes([
+        Command.PLAY_BEEPS,
+        count & 0xFF,
+        on_duration & 0xFF,
+        off_duration & 0xFF,
+    ])
+
+
+def set_phone_battery_level(percent: int) -> bytes:
+    """Set phone battery level (0-100)."""
+    return bytes([Command.SET_PHONE_BATTERY_LEVEL, max(0, min(100, percent))])
+
+
+def set_setting(setting_type: int, value: int) -> bytes:
+    """Set a device setting."""
+    return bytes([Command.SET_SETTING, setting_type & 0xFF, value & 0xFF])
+
+
+def get_firmware_version() -> bytes:
+    return bytes([Command.GET_FIRMWARE_VERSION])
+
+
+def get_hardware_version() -> bytes:
+    return bytes([Command.GET_HARDWARE_VERSION])
+
+
+def get_device_id() -> bytes:
+    return bytes([Command.GET_DEVICE_UNIQUE_IDENTIFIER])
+
+
+def get_charge_status() -> bytes:
+    return bytes([Command.GET_CHARGE_STATUS])
+
+
+def get_mac_address() -> bytes:
+    return bytes([Command.GET_MAC_ADDRESS])
+
+
+def reboot() -> bytes:
+    return bytes([Command.REBOOT])
+
+
+def set_gps_bearing(degrees: float) -> bytes:
+    """Set GPS-derived bearing (same encoding as set_bearing)."""
+    value = max(-32768, min(32767, round(degrees)))
+    return bytes([Command.SET_GPS_BEARING]) + _int16_be(value)
+
+
+def set_anticipation_bearing(degrees: float) -> bytes:
+    """Set look-ahead bearing (same encoding as set_bearing)."""
+    value = max(-32768, min(32767, round(degrees)))
+    return bytes([Command.SET_ANTICIPATION_BEARING]) + _int16_be(value)
+
+
+def format_command(data: bytes) -> str:
+    """Format a command byte array as a human-readable string."""
+    if not data:
+        return "<empty>"
+    cmd_byte = data[0]
+    try:
+        cmd = Command(cmd_byte)
+        name = cmd.name
+    except ValueError:
+        name = f"UNKNOWN(0x{cmd_byte:02X})"
+    hex_str = " ".join(f"{b:02X}" for b in data)
+    return f"{name}: {hex_str}"
+
+
+def decode_rx(data: bytes) -> str:
+    """Attempt to decode a response from the device (RX notification)."""
+    if not data:
+        return "<empty>"
+    hex_str = " ".join(f"{b:02X}" for b in data)
+    cmd_byte = data[0]
+    try:
+        cmd = Command(cmd_byte)
+        name = cmd.name
+    except ValueError:
+        name = f"UNKNOWN(0x{cmd_byte:02X})"
+    payload = data[1:]
+    detail = ""
+    if cmd_byte == Command.GET_FIRMWARE_VERSION and len(payload) >= 1:
+        detail = f" → version: {payload.decode('ascii', errors='replace')}"
+    elif cmd_byte == Command.GET_HARDWARE_VERSION and len(payload) >= 1:
+        detail = f" → hardware: {payload.decode('ascii', errors='replace')}"
+    elif cmd_byte == Command.GET_CHARGE_STATUS and len(payload) >= 1:
+        detail = f" → charging: {payload[0]}"
+    elif cmd_byte == Command.GET_DEVICE_UNIQUE_IDENTIFIER and len(payload) >= 1:
+        detail = f" → id: {payload.hex()}"
+    elif cmd_byte == Command.GET_MAC_ADDRESS and len(payload) >= 6:
+        detail = f" → mac: {':'.join(f'{b:02X}' for b in payload[:6])}"
+    return f"{name}: {hex_str}{detail}"
