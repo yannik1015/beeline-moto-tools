@@ -400,6 +400,60 @@ class BeelineApp(App):
         except Exception as e:
             self.log_error(f"Auto-reconnect failed: {e}")
 
+    # --- Device panel handlers ---
+
+    @work(thread=False)
+    async def on_devices_panel_scan_requested(self, event: DevicesPanel.ScanRequested) -> None:
+        panel = self.query_one("#devices-panel", DevicesPanel)
+        panel.set_scanning(True)
+        try:
+            self.device_manager.clear_scanned()
+            if event.scan_all:
+                devices = await scan_all(log=self._scanner_log)
+                for d in devices:
+                    self.device_manager.add_from_scan(
+                        d.address, d.name or d.address, is_beeline=True,
+                    )
+            else:
+                devices = await find_beelines(log=self._scanner_log)
+                for d in devices:
+                    self.device_manager.add_from_scan(
+                        d.address, d.name or d.address, is_beeline=True,
+                    )
+        finally:
+            panel.set_scanning(False)
+            self._refresh_device_list()
+
+    @work(thread=False)
+    async def on_devices_panel_connect_requested(self, event: DevicesPanel.ConnectRequested) -> None:
+        entry = self.device_manager._find(event.address)
+        if not entry or not entry.is_beeline:
+            return
+        if self.conn and self.conn.is_connected:
+            if self.conn.address == event.address:
+                await self.conn.disconnect()
+                self.conn = None
+            else:
+                self.log_error("Already connected to another device. Disconnect first.")
+                return
+        else:
+            self.conn = BeelineConnection(event.address, log_callback=self._connection_log)
+            await self.conn.connect()
+            self.device_manager.mark_known(event.address)
+        self._refresh_device_list()
+
+    def on_devices_panel_forget_requested(self, event: DevicesPanel.ForgetRequested) -> None:
+        self.device_manager.forget(event.address)
+        self.log_info(f"Forgot device {event.address}")
+        self._refresh_device_list()
+
+    def on_devices_panel_default_requested(self, event: DevicesPanel.DefaultRequested) -> None:
+        entry = self.device_manager._find(event.address)
+        if not entry or not entry.is_beeline:
+            return
+        self.device_manager.toggle_default(event.address)
+        self._refresh_device_list()
+
     # --- Command dispatch ---
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
