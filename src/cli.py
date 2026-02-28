@@ -193,7 +193,7 @@ class HelpScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="help-container"):
-            yield Static(HELP_TEXT, id="help-text")
+            yield Static(Text(HELP_TEXT), id="help-text")
 
 
 class BeelineApp(App):
@@ -250,7 +250,7 @@ class BeelineApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
-        yield Static("[?] help / [q] quit", id="keyhints")
+        yield Static(Text("[?] help / [q] quit"), id="keyhints")
         yield RichLog(id="log", highlight=True, markup=True)
         with Horizontal(id="input-bar"):
             yield Static("beeline>", id="prompt")
