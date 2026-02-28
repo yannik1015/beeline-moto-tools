@@ -2,13 +2,12 @@
 
 import shlex
 import textwrap
-import time
 
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
+from textual.containers import Horizontal, VerticalScroll
+from textual.reactive import reactive
 from textual.widgets import Header, Input, RichLog, Static
 from textual import work
 
@@ -16,6 +15,8 @@ from .scanner import find_beelines, scan_all
 from .connection import BeelineConnection
 from . import protocol as proto
 from .config import load_config, save_last_device, clear_last_device
+from .suggester import CommandSuggester
+from .history import CommandHistory
 
 
 HELP_TEXT = """\
@@ -187,17 +188,39 @@ def parse_route_status(arg: str) -> proto.RouteStatus:
         raise ValueError(f"Unknown route status '{arg}'. Options: {', '.join(names)}")
 
 
-class HelpScreen(ModalScreen):
-    """Modal screen showing command help."""
+class CommandInput(Input):
+    """Input widget with tab-accept and command history navigation."""
 
-    BINDINGS = [
-        Binding("escape", "dismiss", "Close"),
-        Binding("enter", "dismiss", "Close"),
-    ]
+    def __init__(self, history: CommandHistory, **kwargs):
+        super().__init__(**kwargs)
+        self.history = history
+        self._saved_value: str = ""
 
-    def compose(self) -> ComposeResult:
-        with VerticalScroll(id="help-container"):
-            yield Static(Text(HELP_TEXT), id="help-text")
+    def _on_key(self, event) -> None:
+        if event.key == "tab" and self._suggestion:
+            event.prevent_default()
+            event.stop()
+            self.value = self._suggestion
+            self.cursor_position = len(self.value)
+        elif event.key == "up":
+            event.prevent_default()
+            event.stop()
+            if self.history._nav_index is None:
+                self._saved_value = self.value
+            entry = self.history.navigate_up()
+            if entry is not None:
+                self.value = entry
+                self.cursor_position = len(self.value)
+        elif event.key == "down":
+            event.prevent_default()
+            event.stop()
+            entry = self.history.navigate_down()
+            if entry is not None:
+                self.value = entry
+                self.cursor_position = len(self.value)
+            else:
+                self.value = self._saved_value
+                self.cursor_position = len(self.value)
 
 
 class BeelineApp(App):
@@ -232,40 +255,55 @@ class BeelineApp(App):
         height: 1;
         padding: 0 1;
     }
-    HelpScreen {
-        align: center middle;
+    #main-area {
+        height: 1fr;
     }
-    #help-container {
-        width: 72;
-        height: auto;
-        max-height: 80%;
-    }
-    #help-text {
+    #help-panel {
+        width: 44;
+        display: none;
+        border-left: tall $surface-lighten-2;
         padding: 1 2;
         background: $surface;
-        border: thick $accent;
     }
     """
+
+    help_visible: reactive[bool] = reactive(False)
 
     def __init__(self):
         super().__init__()
         self.conn: BeelineConnection | None = None
         self.last_scan: dict = {}
+        self.history = CommandHistory()
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
-        yield Static(Text("[?] help / [q] quit"), id="keyhints")
-        yield RichLog(id="log", highlight=True, markup=True)
+        yield Static(Text("[?] toggle help / [q] quit"), id="keyhints")
+        with Horizontal(id="main-area"):
+            yield RichLog(id="log", highlight=True, markup=True)
+            with VerticalScroll(id="help-panel"):
+                yield Static(Text(HELP_TEXT), id="help-text")
         with Horizontal(id="input-bar"):
             yield Static("beeline>", id="prompt")
-            yield Input(placeholder="Type a command...", id="command-input")
+            yield CommandInput(
+                self.history,
+                placeholder="Type a command...",
+                id="command-input",
+                suggester=CommandSuggester(),
+            )
 
     def on_mount(self) -> None:
-        self.query_one(Input).focus()
+        self.query_one(CommandInput).focus()
         self.auto_reconnect()
 
     def action_show_help(self) -> None:
-        self.push_screen(HelpScreen())
+        self.help_visible = not self.help_visible
+
+    def watch_help_visible(self, value: bool) -> None:
+        try:
+            panel = self.query_one("#help-panel")
+            panel.display = value
+        except Exception:
+            pass
 
     async def action_quit_app(self) -> None:
         if self.conn and self.conn.is_connected:
@@ -275,7 +313,7 @@ class BeelineApp(App):
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.value == "?":
             event.input.clear()
-            self.push_screen(HelpScreen())
+            self.help_visible = not self.help_visible
         elif event.value == "q":
             event.input.clear()
             self.run_worker(self.action_quit_app())
@@ -337,6 +375,8 @@ class BeelineApp(App):
         event.input.clear()
         if not line:
             return
+        self.history.append(line)
+        self.history.reset_navigation()
         await self._dispatch(line)
 
     async def _dispatch(self, line: str) -> None:
@@ -352,7 +392,7 @@ class BeelineApp(App):
 
         try:
             if cmd in ("help", "?"):
-                self.push_screen(HelpScreen())
+                self.help_visible = not self.help_visible
 
             elif cmd in ("quit", "exit"):
                 if self.conn and self.conn.is_connected:
