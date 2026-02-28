@@ -409,10 +409,10 @@ class BeelineApp(App):
         try:
             self.device_manager.clear_scanned()
             if event.scan_all:
-                devices = await scan_all(log=self._scanner_log)
-                for d in devices:
+                results = await scan_all(log=self._scanner_log)
+                for device, is_bee in results:
                     self.device_manager.add_from_scan(
-                        d.address, d.name or d.address, is_beeline=True,
+                        device.address, device.name or device.address, is_beeline=is_bee,
                     )
             else:
                 devices = await find_beelines(log=self._scanner_log)
@@ -487,7 +487,8 @@ class BeelineApp(App):
 
             elif cmd == "scan":
                 if args and args[0].lower() == "all":
-                    devices = await scan_all(log=self._scanner_log)
+                    results = await scan_all(log=self._scanner_log)
+                    devices = [d for d, _ in results]
                 else:
                     devices = await find_beelines(log=self._scanner_log)
                 self.last_scan = {d.address: d for d in devices}

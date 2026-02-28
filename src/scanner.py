@@ -45,13 +45,27 @@ async def find_beelines(
 async def scan_all(
     timeout: float = 10.0,
     log: Callable[[str], None] | None = None,
-) -> list[BLEDevice]:
-    """Scan for ALL BLE devices (useful for debugging)."""
+) -> list[tuple[BLEDevice, bool]]:
+    """Scan for ALL BLE devices. Returns list of (device, is_beeline) tuples."""
     _log = log or print
     _log(f"Scanning all BLE devices ({timeout}s)...")
-    scanner = BleakScanner()
-    devices = await scanner.discover(timeout=timeout)
+    beeline_addrs: set[str] = set()
+
+    def callback(device: BLEDevice, adv: AdvertisementData) -> None:
+        if SERVICE_UUID.lower() in [u.lower() for u in (adv.service_uuids or [])]:
+            beeline_addrs.add(device.address)
+
+    scanner = BleakScanner(detection_callback=callback)
+    await scanner.start()
+    await asyncio.sleep(timeout)
+    await scanner.stop()
+
+    devices = await BleakScanner.discover(timeout=timeout)
+    result = []
     for d in sorted(devices, key=lambda x: x.name or ""):
-        _log(f"  {d.name or '(unnamed)':<30} [{d.address}]")
+        is_bee = d.address in beeline_addrs
+        marker = "" if is_bee else "~ "
+        _log(f"  {marker}{d.name or '(unnamed)':<30} [{d.address}]")
+        result.append((d, is_bee))
     _log(f"Total: {len(devices)} devices")
-    return devices
+    return result
