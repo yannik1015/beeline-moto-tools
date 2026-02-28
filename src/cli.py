@@ -431,8 +431,13 @@ class BeelineApp(App):
                 self.log_error("Already connected to another device. Disconnect first.")
                 return
         else:
-            self.conn = BeelineConnection(event.address, log_callback=self._connection_log)
-            await self.conn.connect()
+            conn = BeelineConnection(event.address, log_callback=self._connection_log)
+            try:
+                await conn.connect()
+            except Exception as e:
+                self.log_error(f"Connection failed: {e}")
+                return
+            self.conn = conn
             self.device_manager.mark_known(event.address)
         self._refresh_device_list()
 
