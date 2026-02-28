@@ -344,8 +344,13 @@ def set_junction_indicator(
 
 
 def set_ride_status(timestamp: int) -> bytes:
-    """Start ride with Unix timestamp, or end ride with 0."""
+    """Start ride with Unix timestamp."""
     return bytes([Command.SET_RIDE_STATUS]) + _uint32_be(timestamp & 0xFFFFFFFF)
+
+
+def end_ride_status() -> bytes:
+    """End ride (sentinel 0xFFFFFFFF)."""
+    return bytes([Command.SET_RIDE_STATUS, 0xFF, 0xFF, 0xFF, 0xFF])
 
 
 def set_distance_to_destination(meters: float) -> bytes:

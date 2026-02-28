@@ -252,6 +252,8 @@ class BeelineApp(App):
         await self._dispatch(line)
 
     async def _dispatch(self, line: str) -> None:
+        self.log_info(f"beeline> {line}")
+
         try:
             parts = shlex.split(line)
         except ValueError:
@@ -506,8 +508,7 @@ class BeelineApp(App):
                 if not self.conn or not self.conn.is_connected:
                     self.log_error("Not connected.")
                     return
-                await self.conn.send(proto.set_ride_status(0))
-                await self.conn.send(proto.set_screen(proto.Screen.CLOCK))
+                await self.conn.send(proto.end_ride_status())
                 await self.conn.send(
                     proto.set_phone_app_status(proto.PhoneAppStatus.BACKGROUND)
                 )
