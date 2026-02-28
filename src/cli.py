@@ -14,7 +14,6 @@ from textual import work
 from .scanner import find_beelines, scan_all
 from .connection import BeelineConnection
 from . import protocol as proto
-from .config import load_config, save_last_device, clear_last_device
 from .devices import DeviceManager
 from .devices_panel import DevicesPanel
 from .suggester import CommandSuggester
@@ -22,15 +21,8 @@ from .history import CommandHistory
 
 
 HELP_TEXT = """\
-Connection:
-  scan                       Scan for Beeline devices
-  scan all                   Scan all BLE devices
-  connect [address]          Connect to device
-  disconnect                 Disconnect
-  forget                     Clear saved device
-  battery                    Read battery level
-
 Device Info:
+  battery                    Read battery level
   firmware                   Get firmware version
   hardware                   Get hardware version
   device_id                  Get device identifier
@@ -484,81 +476,6 @@ class BeelineApp(App):
                 if self.conn and self.conn.is_connected:
                     await self.conn.disconnect()
                 self.exit()
-
-            elif cmd == "scan":
-                if args and args[0].lower() == "all":
-                    results = await scan_all(log=self._scanner_log)
-                    devices = [d for d, _ in results]
-                else:
-                    devices = await find_beelines(log=self._scanner_log)
-                self.last_scan = {d.address: d for d in devices}
-
-            elif cmd == "connect":
-                if self.conn and self.conn.is_connected:
-                    self.log_error("Already connected. Disconnect first.")
-                    return
-                if args:
-                    addr = self.last_scan.get(args[0], args[0])
-                else:
-                    config = load_config()
-                    saved = config.get("last_device")
-                    if saved:
-                        self.log_system(
-                            f"Connecting to saved device: {saved.get('name', saved['address'])}..."
-                        )
-                        devices = await find_beelines(timeout=5.0, log=self._scanner_log)
-                        match = next(
-                            (d for d in devices if d.address == saved["address"]), None
-                        )
-                        if match:
-                            addr = match
-                        else:
-                            self.log_system("Saved device not found. Scanning...")
-                            if not devices:
-                                self.log_error("No Beeline devices found.")
-                                return
-                            if len(devices) == 1:
-                                addr = devices[0]
-                                self.log_info(
-                                    f"Auto-selecting: {devices[0].name} [{devices[0].address}]"
-                                )
-                            else:
-                                self.log_info("Multiple devices found. Specify address:")
-                                for i, d in enumerate(devices):
-                                    self.log_info(f"  {i}: {d.name} [{d.address}]")
-                                return
-                    else:
-                        devices = await find_beelines(log=self._scanner_log)
-                        if not devices:
-                            self.log_error("No Beeline devices found.")
-                            return
-                        if len(devices) == 1:
-                            addr = devices[0]
-                            self.log_info(
-                                f"Auto-selecting: {devices[0].name} [{devices[0].address}]"
-                            )
-                        else:
-                            self.log_info("Multiple devices found. Specify address:")
-                            for i, d in enumerate(devices):
-                                self.log_info(f"  {i}: {d.name} [{d.address}]")
-                            return
-                self.conn = BeelineConnection(addr, log_callback=self._connection_log)
-                await self.conn.connect()
-                if hasattr(addr, "address"):
-                    save_last_device(addr.address, addr.name or addr.address)
-                else:
-                    save_last_device(str(addr), str(addr))
-
-            elif cmd == "disconnect":
-                if self.conn:
-                    await self.conn.disconnect()
-                    self.conn = None
-                else:
-                    self.log_error("Not connected.")
-
-            elif cmd == "forget":
-                clear_last_device()
-                self.log_info("Saved device cleared.")
 
             elif cmd == "battery":
                 if not self.conn or not self.conn.is_connected:

@@ -5,12 +5,12 @@ from . import protocol as proto
 # Sorted list of all TUI command names.
 COMMANDS = sorted([
     "anticipation", "app_status", "backlight", "battery", "bearing", "beep",
-    "charge", "connect", "destination", "destinations", "disconnect",
+    "charge", "destination", "destinations",
     "distance", "distance_to_dest", "device_id", "end_ride", "end_ride_button",
-    "eta", "exit", "firmware", "forget", "gps_bearing", "hardware", "help",
+    "eta", "exit", "firmware", "gps_bearing", "hardware", "help",
     "junction", "led", "log", "mac", "moving_state", "nav_overlay",
     "notification", "phone_battery", "quit", "raw", "reboot", "ride_stats",
-    "route_progress", "route_status", "scan", "screen", "screen_v3", "setting",
+    "route_progress", "route_status", "screen", "screen_v3", "setting",
     "speed", "speed_limit", "start_ride", "time_remaining", "waypoint",
 ])
 
@@ -35,5 +35,4 @@ ARG_COMPLETIONS: dict[tuple[str, int], list[str]] = {
     ("end_ride_button", 0): sorted(["on", "off"]),
     ("start_ride", 0): sorted(["arrow", "map"]),
     ("eta", 0): ["clear"],
-    ("scan", 0): ["all"],
 }
