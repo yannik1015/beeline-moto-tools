@@ -14,6 +14,7 @@ from textual import work
 from .scanner import find_beelines, scan_all
 from .connection import BeelineConnection
 from . import protocol as proto
+from .config import load_config, save_last_device, clear_last_device
 from .devices import DeviceManager
 from .devices_panel import DevicesPanel
 from .suggester import CommandSuggester
@@ -387,17 +388,15 @@ class BeelineApp(App):
 
     @work(thread=False)
     async def auto_reconnect(self) -> None:
-        config = load_config()
-        last_device = config.get("last_device")
-        if not last_device:
+        default = self.device_manager.get_default()
+        if not default:
             return
-        addr = last_device["address"]
-        name = last_device.get("name", addr)
-        self.log_system(f"Reconnecting to {name}...")
+        self.log_system(f"Reconnecting to {default.name}...")
         try:
-            conn = BeelineConnection(addr, log_callback=self._connection_log)
+            conn = BeelineConnection(default.address, log_callback=self._connection_log)
             await conn.connect()
             self.conn = conn
+            self._refresh_device_list()
         except Exception as e:
             self.log_error(f"Auto-reconnect failed: {e}")
 
