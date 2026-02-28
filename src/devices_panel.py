@@ -1,6 +1,7 @@
 """Devices panel widget for the Beeline TUI."""
 
 from rich.text import Text
+from textual.binding import Binding
 from textual.containers import Vertical
 from textual.message import Message
 from textual.widgets import ListView, ListItem, Static
@@ -65,6 +66,18 @@ class DevicesPanel(Vertical):
     }
     """
 
+    # Bindings instead of on_key — an empty ListView is falsy, so Textual's
+    # `self.focused or self.screen` in App.on_event skips forwarding Key events
+    # to the focused widget. Bindings use `is not None` and work correctly.
+    BINDINGS = [
+        Binding("s", "scan", "Scan", show=False),
+        Binding("S", "scan_all", "Scan All", show=False),
+        Binding("escape", "close_panel", "Close", show=False),
+        Binding("c", "device_connect", "Connect", show=False),
+        Binding("f", "device_forget", "Forget", show=False),
+        Binding("d", "device_default", "Default", show=False),
+    ]
+
     class ScanRequested(Message):
         def __init__(self, scan_all: bool = False):
             super().__init__()
@@ -115,30 +128,29 @@ class DevicesPanel(Vertical):
     def set_scanning(self, active: bool) -> None:
         self.query_one("#scan-indicator").display = active
 
-    def on_key(self, event) -> None:
-        if event.key == "s":
-            event.prevent_default()
-            event.stop()
-            self.post_message(self.ScanRequested(scan_all=False))
-        elif event.key == "S":
-            event.prevent_default()
-            event.stop()
-            self.post_message(self.ScanRequested(scan_all=True))
-        elif event.key == "escape":
-            event.prevent_default()
-            event.stop()
-            self.app.devices_visible = False
-        elif event.key in ("c", "f", "d"):
-            list_view = self.query_one("#device-list", ListView)
-            if list_view.highlighted_child is None:
-                return
-            event.prevent_default()
-            event.stop()
-            item = list_view.highlighted_child
-            addr = item.device_address
-            if event.key == "c":
-                self.post_message(self.ConnectRequested(address=addr))
-            elif event.key == "f":
-                self.post_message(self.ForgetRequested(address=addr))
-            elif event.key == "d":
-                self.post_message(self.DefaultRequested(address=addr))
+    def action_scan(self) -> None:
+        self.post_message(self.ScanRequested(scan_all=False))
+
+    def action_scan_all(self) -> None:
+        self.post_message(self.ScanRequested(scan_all=True))
+
+    def action_close_panel(self) -> None:
+        self.app.devices_visible = False
+
+    def _selected_address(self) -> str | None:
+        list_view = self.query_one("#device-list", ListView)
+        if list_view.highlighted_child is None:
+            return None
+        return list_view.highlighted_child.device_address
+
+    def action_device_connect(self) -> None:
+        if addr := self._selected_address():
+            self.post_message(self.ConnectRequested(address=addr))
+
+    def action_device_forget(self) -> None:
+        if addr := self._selected_address():
+            self.post_message(self.ForgetRequested(address=addr))
+
+    def action_device_default(self) -> None:
+        if addr := self._selected_address():
+            self.post_message(self.DefaultRequested(address=addr))
