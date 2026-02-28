@@ -162,18 +162,41 @@ async def main() -> None:
                 if args:
                     addr = last_scan.get(args[0], args[0])
                 else:
-                    devices = await find_beelines()
-                    if not devices:
-                        print("No Beeline devices found.")
-                        continue
-                    if len(devices) == 1:
-                        addr = devices[0]
-                        print(f"Auto-selecting: {devices[0].name} [{devices[0].address}]")
+                    # Try saved device first
+                    config = load_config()
+                    saved = config.get("last_device")
+                    if saved:
+                        print(f"Connecting to saved device: {saved.get('name', saved['address'])}...")
+                        devices = await find_beelines(timeout=5.0)
+                        match = next((d for d in devices if d.address == saved["address"]), None)
+                        if match:
+                            addr = match
+                        else:
+                            print("Saved device not found. Scanning...")
+                            if not devices:
+                                print("No Beeline devices found.")
+                                continue
+                            if len(devices) == 1:
+                                addr = devices[0]
+                                print(f"Auto-selecting: {devices[0].name} [{devices[0].address}]")
+                            else:
+                                print("Multiple devices found. Specify address:")
+                                for i, d in enumerate(devices):
+                                    print(f"  {i}: {d.name} [{d.address}]")
+                                continue
                     else:
-                        print("Multiple devices found. Specify address:")
-                        for i, d in enumerate(devices):
-                            print(f"  {i}: {d.name} [{d.address}]")
-                        continue
+                        devices = await find_beelines()
+                        if not devices:
+                            print("No Beeline devices found.")
+                            continue
+                        if len(devices) == 1:
+                            addr = devices[0]
+                            print(f"Auto-selecting: {devices[0].name} [{devices[0].address}]")
+                        else:
+                            print("Multiple devices found. Specify address:")
+                            for i, d in enumerate(devices):
+                                print(f"  {i}: {d.name} [{d.address}]")
+                            continue
                 conn = BeelineConnection(addr)
                 await conn.connect()
                 # Save for auto-reconnect
