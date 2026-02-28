@@ -489,6 +489,11 @@ def set_screen_v3(loop: ScreenLoop, screen: LoopScreen) -> bytes:
     return bytes([Command.SET_SCREEN, int(loop), int(screen)])
 
 
+def set_navigation_screen(overlay: NavOverlay = NavOverlay.DISTANCE) -> bytes:
+    """Enter navigation screen with overlay (matches APK's ShowNavigationScreenV2)."""
+    return bytes([Command.SET_SCREEN, int(Screen.NAVIGATION), int(overlay)])
+
+
 def set_navigation_overlay(overlay: NavOverlay, duration_10ms: int = 0) -> bytes:
     """Set navigation overlay. Duration is in units of 10ms."""
     return bytes([Command.SET_NAVIGATION_OVERLAY, int(overlay), duration_10ms & 0xFF])

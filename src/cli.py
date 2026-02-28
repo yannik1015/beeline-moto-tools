@@ -731,20 +731,22 @@ class BeelineApp(App):
                     return
                 mode = args[0].lower() if args else "arrow"
                 if mode == "map":
-                    loop = proto.ScreenLoop.MAP_NAVIGATION
-                    screen = proto.LoopScreen.MAP_NAVIGATION
+                    screen = proto.Screen.NAVIGATION_MAP
                 elif mode == "arrow":
-                    loop = proto.ScreenLoop.ARROW_NAVIGATION
-                    screen = proto.LoopScreen.ARROW_NAVIGATION
+                    screen = proto.Screen.NAVIGATION
                 else:
                     self.log_error("Unknown mode. Use 'arrow' or 'map'.")
                     return
                 await self.conn.send(
                     proto.set_phone_app_status(proto.PhoneAppStatus.FOREGROUND_OR_RIDING)
                 )
-                await self.conn.send(proto.set_ride_status(0))
-                await self.conn.send(proto.set_screen_v3(loop, screen))
+                # Match APK test tool: screen first (V2 2-byte), then ride status
+                await self.conn.send(proto.set_screen(screen))
+                await self.conn.send(proto.set_ride_status(1))
                 # Send initial nav data to clear the device spinner
+                await self.conn.send(
+                    proto.set_navigation_overlay(proto.NavOverlay.DISTANCE)
+                )
                 await self.conn.send(proto.set_route_status(proto.RouteStatus.ON_ROUTE))
                 await self.conn.send(proto.set_gps_bearing(0))
                 await self.conn.send(proto.set_bearing(0))
