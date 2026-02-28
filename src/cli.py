@@ -236,13 +236,9 @@ class BeelineApp(App):
         name = last_device.get("name", addr)
         self.log_system(f"Reconnecting to {name}...")
         try:
-            devices = await find_beelines(timeout=5.0, log=self._scanner_log)
-            match = next((d for d in devices if d.address == addr), None)
-            if match:
-                self.conn = BeelineConnection(match, log_callback=self._connection_log)
-                await self.conn.connect()
-            else:
-                self.log_system("Device not found. Starting normally.")
+            conn = BeelineConnection(addr, log_callback=self._connection_log)
+            await conn.connect()
+            self.conn = conn
         except Exception as e:
             self.log_error(f"Auto-reconnect failed: {e}")
 
