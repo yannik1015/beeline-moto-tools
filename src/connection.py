@@ -6,7 +6,7 @@ from collections.abc import Callable
 from bleak import BleakClient
 from bleak.backends.device import BLEDevice
 
-from .protocol import TX_UUID, RX_UUID, BATTERY_UUID, SERVICE_UUID, format_command, decode_rx
+from .protocol import TX_UUID, RX_UUID, BATTERY_UUID, SERVICE_UUID, format_command, decode_rx, get_firmware_version
 
 
 class BeelineConnection:
@@ -54,6 +54,9 @@ class BeelineConnection:
         # Subscribe to RX notifications
         await self._client.start_notify(RX_UUID, self._handle_rx)
         print(f"Subscribed to RX notifications ({RX_UUID})")
+
+        # Query firmware version to wake the device
+        await self.send_and_wait(get_firmware_version())
 
     async def disconnect(self) -> None:
         """Disconnect from the device."""

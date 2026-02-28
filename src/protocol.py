@@ -342,27 +342,127 @@ def format_command(data: bytes) -> str:
     return f"{name}: {hex_str}"
 
 
+class RxNotification(enum.IntEnum):
+    """Device-to-phone RX notification types (different from TX commands)."""
+    RESERVED = 0
+    FIRMWARE_VERSION = 1
+    HARDWARE_VERSION = 2
+    DEVICE_UNIQUE_IDENTIFIER = 3
+    USER_TRIGGERED_EVENT = 4
+    POWER_STATUS = 5
+    MAGNETIC_DATA_SAMPLE = 6
+    SENSOR_DATA_SAMPLE = 7
+    MAGNETIC_CALIBRATION = 8
+    GYROSCOPE_CALIBRATION = 9
+    MAC_ADDRESS = 10
+    ORIENTATION_STATE_CHANGE = 11
+    FRAMES_PER_SECOND = 12
+    GYROSCOPE_READING = 13
+
+
+class UserEvent(enum.IntEnum):
+    """User-triggered event sub-types (byte[1] of USER_TRIGGERED_EVENT)."""
+    RESERVED = 0
+    BACKLIGHT_CHANGE = 1
+    LOCATION_RATING = 2
+    SCREEN_CHANGE = 3
+    END_RIDE = 4
+    BUTTON_PRESS_SHORT = 5
+    BUTTON_PRESS_LONG = 6
+    RESUME_RIDE = 7
+    PAUSE_RIDE = 8
+    NOTIFICATION_SCREEN_CHANGE = 9
+    WAYPOINT_SKIP = 10
+    REQUEST_START_RIDE = 11
+
+
+class ChargeStatus(enum.IntEnum):
+    """Battery charge status."""
+    DISCHARGING = 0
+    CHARGING = 1
+    NO_BATTERY = 2
+    CHARGED = 3
+
+
+class OrientationState(enum.IntEnum):
+    """Device orientation state."""
+    OFF = 0
+    RIDE_START = 1
+    LOCKING = 2
+    RIDING = 3
+    WARN_GPS = 4
+    WARN_BT = 5
+    MAGNETIC_CALIBRATING = 6
+
+
 def decode_rx(data: bytes) -> str:
-    """Attempt to decode a response from the device (RX notification)."""
+    """Decode an RX notification from the device."""
     if not data:
         return "<empty>"
     hex_str = " ".join(f"{b:02X}" for b in data)
-    cmd_byte = data[0]
+    rx_byte = data[0]
     try:
-        cmd = Command(cmd_byte)
-        name = cmd.name
+        rx_type = RxNotification(rx_byte)
+        name = rx_type.name
     except ValueError:
-        name = f"UNKNOWN(0x{cmd_byte:02X})"
-    payload = data[1:]
+        return f"UNKNOWN(0x{rx_byte:02X}): {hex_str}"
+
     detail = ""
-    if cmd_byte == Command.GET_FIRMWARE_VERSION and len(payload) >= 1:
-        detail = f" → version: {payload.decode('ascii', errors='replace')}"
-    elif cmd_byte == Command.GET_HARDWARE_VERSION and len(payload) >= 1:
-        detail = f" → hardware: {payload.decode('ascii', errors='replace')}"
-    elif cmd_byte == Command.GET_CHARGE_STATUS and len(payload) >= 1:
-        detail = f" → charging: {payload[0]}"
-    elif cmd_byte == Command.GET_DEVICE_UNIQUE_IDENTIFIER and len(payload) >= 1:
-        detail = f" → id: {payload.hex()}"
-    elif cmd_byte == Command.GET_MAC_ADDRESS and len(payload) >= 6:
-        detail = f" → mac: {':'.join(f'{b:02X}' for b in payload[:6])}"
+
+    if rx_type == RxNotification.FIRMWARE_VERSION and len(data) >= 5:
+        major, minor = data[1], data[2]
+        build = struct.unpack(">H", data[3:5])[0]
+        detail = f" → {major}.{minor}.{build}"
+
+    elif rx_type == RxNotification.HARDWARE_VERSION and len(data) >= 4:
+        product_id = struct.unpack(">h", data[1:3])[0]
+        revision = data[3]
+        variant = data[4] if len(data) >= 5 else 0
+        detail = f" → product={product_id} rev={revision} variant={variant}"
+
+    elif rx_type == RxNotification.DEVICE_UNIQUE_IDENTIFIER and len(data) == 5:
+        detail = f" → {data[1:5].hex().upper()}"
+
+    elif rx_type == RxNotification.USER_TRIGGERED_EVENT and len(data) >= 2:
+        try:
+            event = UserEvent(data[1])
+            event_name = event.name
+        except ValueError:
+            event_name = f"UNKNOWN({data[1]})"
+        detail = f" → {event_name}"
+        if data[1] == UserEvent.SCREEN_CHANGE and len(data) >= 3:
+            detail += f" screen={data[2]}"
+        elif data[1] == UserEvent.NOTIFICATION_SCREEN_CHANGE and len(data) >= 4:
+            detail += f" screen={data[2]} reason={data[3]}"
+        elif data[1] == UserEvent.BACKLIGHT_CHANGE and len(data) >= 3:
+            detail += f" on={bool(data[2])}"
+        elif data[1] in (UserEvent.BUTTON_PRESS_SHORT, UserEvent.BUTTON_PRESS_LONG) and len(data) >= 4:
+            detail += f" screen={data[2]} dir={data[3]}"
+
+    elif rx_type == RxNotification.POWER_STATUS and len(data) >= 5:
+        percentage = data[1]
+        try:
+            charge = ChargeStatus(data[2]).name
+        except ValueError:
+            charge = f"UNKNOWN({data[2]})"
+        millivolts = struct.unpack(">h", data[3:5])[0]
+        detail = f" → {percentage}% {charge} ({millivolts}mV)"
+
+    elif rx_type == RxNotification.MAC_ADDRESS and len(data) >= 7:
+        mac_bytes = bytearray(data[1:7])
+        mac_bytes[0] = mac_bytes[0] | 0xC0  # app sets top 2 bits
+        detail = f" → {':'.join(f'{b:02X}' for b in mac_bytes)}"
+
+    elif rx_type == RxNotification.ORIENTATION_STATE_CHANGE and len(data) >= 2:
+        try:
+            state = OrientationState(data[1]).name
+        except ValueError:
+            state = f"UNKNOWN({data[1]})"
+        detail = f" → {state}"
+
+    elif rx_type in (RxNotification.MAGNETIC_DATA_SAMPLE, RxNotification.SENSOR_DATA_SAMPLE,
+                     RxNotification.MAGNETIC_CALIBRATION, RxNotification.GYROSCOPE_CALIBRATION,
+                     RxNotification.GYROSCOPE_READING, RxNotification.FRAMES_PER_SECOND):
+        detail = f" → ({len(data)-1} bytes sensor data)"
+
     return f"{name}: {hex_str}{detail}"

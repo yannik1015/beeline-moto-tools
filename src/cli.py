@@ -94,6 +94,7 @@ def parse_route_status(arg: str) -> proto.RouteStatus:
 
 async def main() -> None:
     conn: BeelineConnection | None = None
+    last_scan: dict[str, "BLEDevice"] = {}  # address -> BLEDevice from last scan
 
     print("Beeline Moto II CLI")
     print("Type 'help' for commands, 'quit' to exit.\n")
@@ -129,16 +130,17 @@ async def main() -> None:
 
             elif cmd == "scan":
                 if args and args[0].lower() == "all":
-                    await scan_all()
+                    devices = await scan_all()
                 else:
-                    await find_beelines()
+                    devices = await find_beelines()
+                last_scan = {d.address: d for d in devices}
 
             elif cmd == "connect":
                 if conn and conn.is_connected:
                     print("Already connected. Disconnect first.")
                     continue
                 if args:
-                    addr = args[0]
+                    addr = last_scan.get(args[0], args[0])
                 else:
                     devices = await find_beelines()
                     if not devices:
