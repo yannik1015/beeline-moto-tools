@@ -18,6 +18,7 @@ Beeline Moto II CLI — Commands:
     scan all                   Scan all BLE devices
     connect [address]          Connect to device (auto-selects if one found)
     disconnect                 Disconnect
+    forget                     Clear saved device (disable auto-reconnect)
     battery                    Read battery level
 
   Device Info:
@@ -175,6 +176,11 @@ async def main() -> None:
                         continue
                 conn = BeelineConnection(addr)
                 await conn.connect()
+                # Save for auto-reconnect
+                if hasattr(addr, "address"):
+                    save_last_device(addr.address, addr.name or addr.address)
+                else:
+                    save_last_device(str(addr), str(addr))
 
             elif cmd == "disconnect":
                 if conn:
@@ -182,6 +188,10 @@ async def main() -> None:
                     conn = None
                 else:
                     print("Not connected.")
+
+            elif cmd == "forget":
+                clear_last_device()
+                print("Saved device cleared.")
 
             elif cmd == "battery":
                 if not conn or not conn.is_connected:
