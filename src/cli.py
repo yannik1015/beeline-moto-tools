@@ -339,6 +339,9 @@ class BeelineApp(App):
         if event.value == "?":
             event.input.clear()
             self.help_visible = not self.help_visible
+        elif event.value == "/":
+            event.input.clear()
+            self.devices_visible = not self.devices_visible
         elif event.value == "q":
             event.input.clear()
             self.run_worker(self.action_quit_app())
