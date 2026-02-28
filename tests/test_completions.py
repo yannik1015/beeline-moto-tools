@@ -11,7 +11,7 @@ class TestCompletionData:
         assert COMMANDS == sorted(COMMANDS)
 
     def test_common_commands_present(self):
-        for cmd in ("scan", "connect", "disconnect", "bearing", "screen", "help", "quit"):
+        for cmd in ("bearing", "screen", "help", "quit", "battery", "firmware"):
             assert cmd in COMMANDS
 
     def test_arg_completions_has_screen(self):

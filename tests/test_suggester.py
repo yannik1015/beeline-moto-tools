@@ -58,6 +58,6 @@ class TestArgumentCompletion:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_scan_all(self, suggester):
-        result = await suggester.get_suggestion("scan a")
-        assert result == "scan all"
+    async def test_start_ride_arg(self, suggester):
+        result = await suggester.get_suggestion("start_ride a")
+        assert result == "start_ride arrow"

@@ -270,7 +270,6 @@ class BeelineApp(App):
     def __init__(self):
         super().__init__()
         self.conn: BeelineConnection | None = None
-        self.last_scan: dict = {}
         self.history = CommandHistory()
         self.device_manager = DeviceManager()
 
