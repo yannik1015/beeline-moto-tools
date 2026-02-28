@@ -346,8 +346,8 @@ Three firmware versions exist:
 [0x16] [int32_BE: timestamp]
 ```
 
-- Start ride: timestamp = Unix epoch seconds (cast to unsigned via `& 0xFFFFFFFF`)
-- End ride: uses `s9/d.java` — likely sends 0 or a specific sentinel
+- Start ride: elapsed seconds (0 to start fresh; device counts up from this value)
+- End ride: uses `s9/d.java` — sends 0xFFFFFFFF sentinel
 
 ### SET_DISTANCE_TO_DESTINATION (0x1E) — `s9/j.java`
 

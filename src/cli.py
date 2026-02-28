@@ -47,7 +47,7 @@ Navigation:
   eta clear                  Clear ETA
 
 Ride:
-  start_ride                 Start ride
+  start_ride [arrow|map]     Start ride (default: arrow)
   end_ride                   End ride
 
 Misc:
@@ -495,14 +495,21 @@ class BeelineApp(App):
                 if not self.conn or not self.conn.is_connected:
                     self.log_error("Not connected.")
                     return
+                mode = args[0].lower() if args else "arrow"
+                if mode == "map":
+                    loop = proto.ScreenLoop.MAP_NAVIGATION
+                    screen = proto.LoopScreen.MAP_NAVIGATION
+                elif mode == "arrow":
+                    loop = proto.ScreenLoop.ARROW_NAVIGATION
+                    screen = proto.LoopScreen.ARROW_NAVIGATION
+                else:
+                    self.log_error("Unknown mode. Use 'arrow' or 'map'.")
+                    return
                 await self.conn.send(
                     proto.set_phone_app_status(proto.PhoneAppStatus.FOREGROUND_OR_RIDING)
                 )
-                await self.conn.send(proto.set_ride_status(int(time.time())))
-                await self.conn.send(proto.set_screen_v3(
-                    proto.ScreenLoop.ARROW_NAVIGATION,
-                    proto.LoopScreen.ARROW_NAVIGATION,
-                ))
+                await self.conn.send(proto.set_ride_status(0))
+                await self.conn.send(proto.set_screen_v3(loop, screen))
 
             elif cmd == "end_ride":
                 if not self.conn or not self.conn.is_connected:

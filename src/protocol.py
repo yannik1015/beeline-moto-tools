@@ -343,9 +343,9 @@ def set_junction_indicator(
     return data
 
 
-def set_ride_status(timestamp: int) -> bytes:
-    """Start ride with Unix timestamp."""
-    return bytes([Command.SET_RIDE_STATUS]) + _uint32_be(timestamp & 0xFFFFFFFF)
+def set_ride_status(elapsed_seconds: int) -> bytes:
+    """Start ride with initial elapsed seconds (0 to start fresh)."""
+    return bytes([Command.SET_RIDE_STATUS]) + _uint32_be(elapsed_seconds & 0xFFFFFFFF)
 
 
 def end_ride_status() -> bytes:
