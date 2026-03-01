@@ -16,12 +16,37 @@ PANEL_HINTS = """\
 class DeviceListItem(ListItem):
     """A list item representing a single BLE device."""
 
-    def __init__(self, address: str, name: str, is_beeline: bool, is_default: bool, css_class: str):
+    PANEL_INNER_WIDTH = 40  # 44 panel - 2*padding(0 1) - 2*listitem padding
+
+    def __init__(
+        self,
+        address: str,
+        name: str,
+        is_beeline: bool,
+        is_default: bool,
+        css_class: str,
+        battery: tuple[int, str] | None = None,
+    ):
         super().__init__()
         self.device_address = address
         self.add_class(css_class)
         prefix = "[*] " if is_default else "~ " if not is_beeline else "    "
-        self.name_text = Text(f"{prefix}{name}")
+        name_part = f"{prefix}{name}"
+        if battery:
+            pct, status = battery
+            if status == "CHARGING":
+                indicator = f"\u26a1\ufe0f {pct}%"
+            elif pct > 50:
+                indicator = f"\U0001f50b {pct}%"
+            else:
+                indicator = f"\U0001faab {pct}%"
+            # Right-align: pad between name and indicator
+            gap = self.PANEL_INNER_WIDTH - len(name_part) - len(indicator)
+            if gap < 1:
+                gap = 1
+            self.name_text = Text(f"{name_part}{' ' * gap}{indicator}")
+        else:
+            self.name_text = Text(name_part)
         self.addr_text = Text(f"    {address}", style="dim")
 
     def compose(self):
@@ -109,12 +134,21 @@ class DevicesPanel(Vertical):
         yield ListView(id="device-list")
         yield Static(Text(PANEL_HINTS, style="dim"), id="panel-hints")
 
-    def refresh_devices(self, devices, connected_address: str | None = None) -> None:
-        """Rebuild the device list from DeviceManager.devices."""
+    def refresh_devices(
+        self,
+        devices,
+        connected_address: str | None = None,
+        battery: tuple[int, str] | None = None,
+    ) -> None:
+        """Rebuild the device list from DeviceManager.devices.
+
+        battery: (percentage, status_name) for the connected device, if known.
+        """
         list_view = self.query_one("#device-list", ListView)
         list_view.clear()
         for d in devices:
-            if connected_address and d.address == connected_address:
+            is_connected = connected_address and d.address == connected_address
+            if is_connected:
                 css_class = "device-connected"
             elif not d.is_beeline:
                 css_class = "device-non-beeline"
@@ -128,6 +162,7 @@ class DevicesPanel(Vertical):
                 is_beeline=d.is_beeline,
                 is_default=d.is_default,
                 css_class=css_class,
+                battery=battery if is_connected else None,
             )
             list_view.append(item)
 

@@ -185,6 +185,8 @@ class BeelineApp(App):
         self.history = CommandHistory()
         self.device_manager = DeviceManager()
         self._sequence_worker: Worker | None = None
+        self._battery: tuple[int, str] | None = None  # (percentage, status_name)
+        self._battery_timer = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -249,11 +251,12 @@ class BeelineApp(App):
         try:
             panel = self.query_one("#devices-panel", DevicesPanel)
             connected_addr = self.conn.address if self.conn and self.conn.is_connected else None
-            panel.refresh_devices(self.device_manager.devices, connected_addr)
+            panel.refresh_devices(self.device_manager.devices, connected_addr, self._battery)
         except Exception:
             pass
 
     async def action_quit_app(self) -> None:
+        self._stop_battery_polling()
         if self.conn and self.conn.is_connected:
             await self.conn.disconnect()
         self.exit()
@@ -322,10 +325,38 @@ class BeelineApp(App):
                 default.device_info = info
                 self.device_manager._save()
             self._refresh_device_list()
+            self._start_battery_polling()
         except Exception as e:
             detail = str(e) or type(e).__name__
             self.log_error(f"Auto-reconnect failed: {detail}")
             self.devices_visible = True
+
+    async def _poll_battery(self) -> None:
+        """Fetch charge status from the device and refresh the panel."""
+        if not self.conn or not self.conn.is_connected:
+            return
+        try:
+            result = await self.conn.fetch_charge_status()
+            if result:
+                pct, status = result
+                self._battery = (pct, status.name)
+                self._refresh_device_list()
+        except Exception:
+            pass
+
+    def _start_battery_polling(self) -> None:
+        """Start polling battery every 60 seconds."""
+        self._stop_battery_polling()
+        self._battery_timer = self.set_interval(60, self._poll_battery)
+        # Also poll immediately
+        self.run_worker(self._poll_battery(), exclusive=False)
+
+    def _stop_battery_polling(self) -> None:
+        """Stop battery polling and clear state."""
+        if self._battery_timer is not None:
+            self._battery_timer.stop()
+            self._battery_timer = None
+        self._battery = None
 
     def _cancel_sequence(self) -> None:
         """Cancel the currently running sequence, if any."""
@@ -424,6 +455,7 @@ class BeelineApp(App):
             return
         if self.conn and self.conn.is_connected:
             if self.conn.address == event.address:
+                self._stop_battery_polling()
                 await self.conn.disconnect()
                 self.conn = None
             else:
@@ -447,10 +479,12 @@ class BeelineApp(App):
                 if entry:
                     entry.device_info = info
                     self.device_manager._save()
+            self._start_battery_polling()
         self._refresh_device_list()
 
     async def on_devices_panel_forget_requested(self, event: DevicesPanel.ForgetRequested) -> None:
         if self.conn and self.conn.is_connected and self.conn.address == event.address:
+            self._stop_battery_polling()
             await self.conn.disconnect()
             self.conn = None
         self.device_manager.forget(event.address)

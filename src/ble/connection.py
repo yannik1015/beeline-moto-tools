@@ -10,9 +10,11 @@ from bleak.backends.device import BLEDevice
 from ..devices import DeviceInfo
 from .protocol import (
     TX_UUID, RX_UUID, BATTERY_UUID, SERVICE_UUID,
+    ChargeStatus,
     format_command, decode_rx, get_firmware_version,
-    get_hardware_version, get_device_id, get_mac_address,
+    get_hardware_version, get_device_id, get_mac_address, get_charge_status,
     parse_firmware_version, parse_hardware_version, parse_device_id, parse_mac_address,
+    parse_charge_status,
 )
 
 
@@ -153,6 +155,15 @@ class BeelineConnection:
         except Exception as e:
             self._log(f"Battery read failed: {e}", "error")
             return None
+
+    async def fetch_charge_status(self) -> tuple[int, ChargeStatus] | None:
+        """Query charge status. Returns (percentage, ChargeStatus) or None."""
+        if not self.is_connected:
+            return None
+        data = await self.send_and_wait(get_charge_status())
+        if data:
+            return parse_charge_status(data)
+        return None
 
     async def fetch_device_info(self) -> DeviceInfo | None:
         """Query device info from custom commands and standard GATT characteristics."""

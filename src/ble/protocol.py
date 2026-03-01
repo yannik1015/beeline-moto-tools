@@ -812,6 +812,18 @@ def parse_mac_address(data: bytes) -> str | None:
     return ":".join(f"{b:02X}" for b in mac_bytes)
 
 
+def parse_charge_status(data: bytes) -> tuple[int, ChargeStatus] | None:
+    """Parse a POWER_STATUS response into (percentage, ChargeStatus)."""
+    if len(data) < 5:
+        return None
+    percentage = data[1]
+    try:
+        status = ChargeStatus(data[2])
+    except ValueError:
+        return None
+    return (percentage, status)
+
+
 def decode_rx(data: bytes) -> str:
     """Decode an RX notification from the device."""
     if not data:
