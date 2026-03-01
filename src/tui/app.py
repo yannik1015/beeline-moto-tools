@@ -157,11 +157,19 @@ class BeelineApp(App):
     #command-input {
         width: 1fr;
     }
-    #keyhints {
-        text-align: right;
-        color: $text-muted;
+    #statusbar {
+        dock: bottom;
         height: 1;
         padding: 0 1;
+    }
+    #status-battery {
+        width: auto;
+        color: $text-muted;
+    }
+    #status-hints {
+        width: 1fr;
+        text-align: right;
+        color: $text-muted;
     }
     #main-area {
         height: 1fr;
@@ -190,10 +198,6 @@ class BeelineApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
-        yield Static(
-            Text(DEFAULT_KEYHINTS),
-            id="keyhints",
-        )
         with Horizontal(id="main-area"):
             yield DevicesPanel(id="devices-panel")
             yield RichLog(id="log", highlight=True, markup=True)
@@ -207,6 +211,9 @@ class BeelineApp(App):
                 id="command-input",
                 suggester=CommandSuggester(),
             )
+        with Horizontal(id="statusbar"):
+            yield Static("", id="status-battery")
+            yield Static(Text(DEFAULT_KEYHINTS), id="status-hints")
 
     def on_mount(self) -> None:
         self.query_one(CommandInput).focus()
@@ -239,7 +246,7 @@ class BeelineApp(App):
 
     def watch__sequence_name(self, name: str) -> None:
         try:
-            hints = self.query_one("#keyhints", Static)
+            hints = self.query_one("#status-hints", Static)
             if name:
                 hints.update(Text(f'⟳ Running sequence: {name}  |  [\"] cancel  |  {DEFAULT_KEYHINTS}'))
             else:
@@ -331,6 +338,24 @@ class BeelineApp(App):
             self.log_error(f"Auto-reconnect failed: {detail}")
             self.devices_visible = True
 
+    def _update_status_battery(self) -> None:
+        """Update the battery indicator in the status bar."""
+        try:
+            widget = self.query_one("#status-battery", Static)
+            if self._battery:
+                pct, status = self._battery
+                if status == "CHARGING":
+                    icon = "\u26a1\ufe0f"
+                elif pct > 50:
+                    icon = "\U0001f50b"
+                else:
+                    icon = "\U0001faab"
+                widget.update(Text(f"{icon} {pct}%"))
+            else:
+                widget.update("")
+        except Exception:
+            pass
+
     async def _poll_battery(self) -> None:
         """Fetch charge status from the device and refresh the panel."""
         if not self.conn or not self.conn.is_connected:
@@ -341,6 +366,7 @@ class BeelineApp(App):
                 pct, status = result
                 self._battery = (pct, status.name)
                 self._refresh_device_list()
+                self._update_status_battery()
         except Exception:
             pass
 
@@ -357,6 +383,7 @@ class BeelineApp(App):
             self._battery_timer.stop()
             self._battery_timer = None
         self._battery = None
+        self._update_status_battery()
 
     def _cancel_sequence(self) -> None:
         """Cancel the currently running sequence, if any."""
