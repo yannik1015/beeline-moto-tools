@@ -82,24 +82,24 @@ SET_BEARING(0)                              → [0x09, 0x00, 0x00]
 SET_DISTANCE(0)                             → [0x08, 0x00, 0x00, 0x00, 0x00]
 ```
 
-## Fix: indeterminate progress + overlay transition
+## Fix attempt: indeterminate progress + overlay transition
 
 Two missing commands identified by tracing the production APK's ride coordinator (`zc/c.java` → `e9/` package) and ride mode controller (`ba/b.java`):
 
-1. **SET_ROUTE_PROGRESS(0xFF)** — The production app initializes an "indeterminate" progress state via `[0x1A, 0xFF, 0xFF, 0xFF, 0xFF]` (class `s9/b.java`) before entering navigation. This was never sent.
+1. **SET_ROUTE_PROGRESS(0xFF)** — The production app initializes an "indeterminate" progress state (`s9/b.java`) before entering navigation. Firmware-gated: newer firmware uses `[0x1A, 0xFF, 0xFF, 0xFF, 0xFF]`, older uses `[0x1A, 0xFF]`. Using 2-byte form for compatibility.
 
-2. **3-second overlay transition** — `ba/b.java` method `k()` sends `ShowNavigationScreenV2(NEXT_WAYPOINT)` → waits 3s → `ShowNavigationScreenV2(DISTANCE)`. This replaces the separate `SET_NAVIGATION_OVERLAY` call which didn't clear the spinner.
+2. **3-second overlay transition** — `ba/b.java` method `k()` sends NEXT_WAYPOINT overlay → waits 3s → DISTANCE overlay. The APK uses `ShowNavigationScreenV2` (3-byte SET_SCREEN `[0x0D, 0x00, overlay]`), but on our device **the 3-byte SET_SCREEN breaks navigation** (see item 3 above). Using `SET_NAVIGATION_OVERLAY` (`0x0E`) instead.
 
-### Final `start_ride` sequence
+### Current `start_ride` sequence
 
 ```
 SET_PHONE_APP_STATUS(FOREGROUND_OR_RIDING)  → [0x28, 0x00]
-SET_ROUTE_PROGRESS(indeterminate)           → [0x1A, 0xFF, 0xFF, 0xFF, 0xFF]
+SET_ROUTE_PROGRESS(indeterminate)           → [0x1A, 0xFF]
 SET_SCREEN(NAVIGATION)                      → [0x0D, 0x00]  (V2 2-byte)
 SET_RIDE_STATUS(1)                          → [0x16, 0x00, 0x00, 0x00, 0x01]
-ShowNavigationScreenV2(NEXT_WAYPOINT)       → [0x0D, 0x00, 0x02]
+SET_NAVIGATION_OVERLAY(NEXT_WAYPOINT)       → [0x0E, 0x02, 0x00]
   <3 second wait>
-ShowNavigationScreenV2(DISTANCE)            → [0x0D, 0x00, 0x00]
+SET_NAVIGATION_OVERLAY(DISTANCE)            → [0x0E, 0x00, 0x00]
 SET_ROUTE_STATUS(ON_ROUTE)                  → [0x1B, 0x00]
 SET_GPS_BEARING(0, 0, 0)                    → [0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
 SET_BEARING(0)                              → [0x09, 0x00, 0x00]

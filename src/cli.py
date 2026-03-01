@@ -444,6 +444,8 @@ class BeelineApp(App):
                 return
             self.conn = conn
             self.device_manager.mark_known(event.address)
+            if not self.device_manager.get_default():
+                self.device_manager.toggle_default(event.address)
         self._refresh_device_list()
 
     def on_devices_panel_forget_requested(self, event: DevicesPanel.ForgetRequested) -> None:
@@ -757,15 +759,16 @@ class BeelineApp(App):
                 await self.conn.send(proto.set_route_progress_indeterminate())
                 await self.conn.send(proto.set_screen(screen))
                 await self.conn.send(proto.set_ride_status(1))
-                # APK overlay transition (ba/b.java method k()): show NEXT_WAYPOINT,
-                # wait 3s, then switch to DISTANCE. This clears the device spinner.
+                # Overlay transition: NEXT_WAYPOINT → 3s → DISTANCE (ba/b.java k()).
+                # Use set_navigation_overlay (0x0E), NOT set_navigation_screen (0x0D)
+                # — the 3-byte SET_SCREEN format fights with the screen we just set.
                 await self.conn.send(
-                    proto.set_navigation_screen(proto.NavOverlay.NEXT_WAYPOINT)
+                    proto.set_navigation_overlay(proto.NavOverlay.NEXT_WAYPOINT)
                 )
                 self.log_info("Transitioning overlay (3s)...")
                 await asyncio.sleep(3)
                 await self.conn.send(
-                    proto.set_navigation_screen(proto.NavOverlay.DISTANCE)
+                    proto.set_navigation_overlay(proto.NavOverlay.DISTANCE)
                 )
                 await self.conn.send(proto.set_route_status(proto.RouteStatus.ON_ROUTE))
                 await self.conn.send(proto.set_gps_bearing(0))

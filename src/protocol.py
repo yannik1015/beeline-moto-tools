@@ -633,11 +633,11 @@ def set_route_progress(progress: float) -> bytes:
 def set_route_progress_indeterminate() -> bytes:
     """Set route progress to indeterminate (loading) state.
 
-    The APK sends [0x1A, 0xFF, 0xFF, 0xFF, 0xFF] via s9/b.java before
-    entering navigation. This is semantically distinct from set_route_progress
-    which clamps to 0-100.
+    The APK (s9/b.java) sends this before entering navigation. Newer firmware
+    uses [0x1A, 0xFF, 0xFF, 0xFF, 0xFF], older uses [0x1A, 0xFF]. We use the
+    2-byte form for compatibility since we don't know the firmware version.
     """
-    return bytes([Command.SET_ROUTE_PROGRESS, 0xFF, 0xFF, 0xFF, 0xFF])
+    return bytes([Command.SET_ROUTE_PROGRESS, 0xFF])
 
 
 def set_waypoint_info(current: int, total: int) -> bytes:
