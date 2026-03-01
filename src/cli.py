@@ -3,6 +3,7 @@
 import asyncio
 import shlex
 import textwrap
+import time
 
 from rich.text import Text
 from textual.app import App, ComposeResult
@@ -218,6 +219,9 @@ class CommandInput(Input):
                 self.cursor_position = len(self.value)
 
 
+DEFAULT_KEYHINTS = "[/] toggle devices / [?] toggle help / [q] quit"
+
+
 class BeelineApp(App):
     """Beeline Moto II TUI."""
 
@@ -267,6 +271,7 @@ class BeelineApp(App):
 
     help_visible: reactive[bool] = reactive(False)
     devices_visible: reactive[bool] = reactive(False)
+    _sequence_name: reactive[str] = reactive("")
 
     def __init__(self):
         super().__init__()
@@ -277,7 +282,7 @@ class BeelineApp(App):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
         yield Static(
-            Text("[/] toggle devices / [?] toggle help / [q] quit"),
+            Text(DEFAULT_KEYHINTS),
             id="keyhints",
         )
         with Horizontal(id="main-area"):
@@ -320,6 +325,16 @@ class BeelineApp(App):
                 panel.query_one("#device-list", ListView).focus()
             else:
                 self.query_one(CommandInput).focus()
+        except Exception:
+            pass
+
+    def watch__sequence_name(self, name: str) -> None:
+        try:
+            hints = self.query_one("#keyhints", Static)
+            if name:
+                hints.update(Text(f"⟳ Running sequence: {name}  |  {DEFAULT_KEYHINTS}"))
+            else:
+                hints.update(Text(DEFAULT_KEYHINTS))
         except Exception:
             pass
 
@@ -756,27 +771,8 @@ class BeelineApp(App):
                 else:
                     self.log_error("Unknown mode. Use 'arrow' or 'map'.")
                     return
-                await self.conn.send(
-                    proto.set_phone_app_status(proto.PhoneAppStatus.FOREGROUND_OR_RIDING)
-                )
-                await self.conn.send(proto.set_route_progress_indeterminate())
                 await self.conn.send(proto.set_screen(screen))
-                await self.conn.send(proto.set_ride_status(1))
-                # Overlay transition: NEXT_WAYPOINT → 3s → DISTANCE (ba/b.java k()).
-                # Use set_navigation_overlay (0x0E), NOT set_navigation_screen (0x0D)
-                # — the 3-byte SET_SCREEN format fights with the screen we just set.
-                await self.conn.send(
-                    proto.set_navigation_overlay(proto.NavOverlay.NEXT_WAYPOINT)
-                )
-                self.log_info("Transitioning overlay (3s)...")
-                await asyncio.sleep(3)
-                await self.conn.send(
-                    proto.set_navigation_overlay(proto.NavOverlay.DISTANCE)
-                )
-                await self.conn.send(proto.set_route_status(proto.RouteStatus.ON_ROUTE))
-                await self.conn.send(proto.set_gps_bearing(0))
-                await self.conn.send(proto.set_bearing(0))
-                await self.conn.send(proto.set_distance(0))
+                await self.conn.send(proto.set_ride_status(int(time.time())))
 
             elif cmd == "end_ride":
                 if not self.conn or not self.conn.is_connected:
