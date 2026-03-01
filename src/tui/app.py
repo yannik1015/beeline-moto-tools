@@ -3,6 +3,7 @@
 import asyncio
 import shlex
 import time
+import threading
 
 from rich.text import Text
 from textual.app import App, ComposeResult
@@ -39,6 +40,14 @@ from ..system.geomagnetics import (
     build_default_geomagnetics_provider,
     compute_wmm_sample,
 )
+from ..navigation import (
+    FallbackPositionSource,
+    LocationProviderPositionSource,
+    ManualPositionSource,
+    NavigationSession,
+    Position,
+    PositionSource,
+)
 from .device_info_modal import DeviceInfoModal
 from .devices_panel import DevicesPanel
 from .suggester import CommandSuggester
@@ -61,6 +70,8 @@ Navigation:
   distance <meters>          Set distance
   speed <value>              Set speed
   speed_limit <value>        Set speed limit
+  nav_destination <lat> <lon>  Set navigation destination
+  nav_position <lat> <lon> [speed_mps] [heading_deg]  Set current nav position
   screen <name|id>           Set screen (V2)
   screen_v3 <loop> <screen>  Set screen (V3 loop+screen)
   nav_overlay <type> [dur]   Set navigation overlay
@@ -114,6 +125,11 @@ Shortcuts:
   "                          Cancel running sequence
   q                          Quit\
 """
+
+
+class _NoopPositionSource:
+    def get_position(self) -> Position | None:
+        return None
 
 
 class CommandInput(Input):
@@ -221,6 +237,7 @@ class BeelineApp(App):
         self._app_status_timer = None
         self._phone_battery_timer = None
         self._geomagnetics_timer = None
+        self._last_battery_state: tuple[int, ChargeStatus] | None = None
         self._tracker_snapshot_seen = False
         self._last_nav_loop: ScreenLoop | None = None
         self._background_broadcasts_enabled = True
@@ -239,6 +256,18 @@ class BeelineApp(App):
         self._ride_active = False
         self._logged_missing_phone_battery = False
         self._logged_missing_geomagnetics = False
+        self._manual_nav_position_source = ManualPositionSource()
+        nav_primary = self._build_nav_position_source(self._geomagnetics_provider)
+        self._nav_position_source = FallbackPositionSource(
+            manual=self._manual_nav_position_source,
+            primary=nav_primary,
+        )
+        self._app_thread_id: int | None = None
+
+    def on_mount(self) -> None:
+        self._app_thread_id = threading.get_ident()
+        self._nav_destination: Position | None = None
+        self._nav_session: NavigationSession | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -318,6 +347,31 @@ class BeelineApp(App):
         except Exception:
             pass
 
+    def _handle_device_rx(self, data: bytes) -> None:
+        if not data or data[0] != RxNotification.POWER_STATUS:
+            return
+        result = proto.parse_charge_status(data)
+        if not result:
+            return
+        if self.conn:
+            self.conn.charge_status = result
+        if result == self._last_battery_state:
+            return
+        self._last_battery_state = result
+        self._refresh_battery_ui()
+
+    def _refresh_battery_ui(self) -> None:
+        try:
+            if self._app_thread_id == threading.get_ident():
+                self._refresh_device_list()
+                self._update_status_battery()
+            else:
+                self.call_from_thread(self._refresh_device_list)
+                self.call_from_thread(self._update_status_battery)
+        except Exception:
+            self._refresh_device_list()
+            self._update_status_battery()
+
     async def action_quit_app(self) -> None:
         self._stop_battery_polling()
         self._stop_background_broadcasts()
@@ -383,6 +437,7 @@ class BeelineApp(App):
         try:
             conn = BeelineConnection(default.address, log_callback=self._connection_log)
             await conn.connect()
+            conn.on_rx(self._handle_device_rx)
             self.conn = conn
             info = await conn.fetch_device_info()
             if info:
@@ -587,6 +642,44 @@ class BeelineApp(App):
             self._app_status_override = None
         self._refresh_app_status_broadcasts()
 
+    def _build_nav_position_source(self, provider: object) -> PositionSource:
+        get_location = getattr(provider, "get_location", None)
+        if callable(get_location):
+            get_speed_heading = getattr(provider, "get_speed_heading", None)
+            if not callable(get_speed_heading):
+                get_speed_heading = None
+            return LocationProviderPositionSource(get_location, get_speed_heading)
+        return _NoopPositionSource()
+
+    def _refresh_nav_position_source(self) -> None:
+        nav_primary = self._build_nav_position_source(self._geomagnetics_provider)
+        self._nav_position_source = FallbackPositionSource(
+            manual=self._manual_nav_position_source,
+            primary=nav_primary,
+        )
+
+    async def _start_nav_session_if_ready(self) -> None:
+        if self._nav_session and self._nav_session.active:
+            return
+        if not self.conn or not self.conn.is_connected:
+            return
+        if self._nav_destination is None:
+            self.log_info("Nav destination not set; navigation snapshots disabled.")
+            return
+        self._nav_session = NavigationSession(
+            destination=self._nav_destination,
+            position_source=self._nav_position_source,
+            send=self.conn.send,
+        )
+        await self._nav_session.start()
+        self.log_info("Navigation snapshot session started.")
+
+    async def _stop_nav_session(self) -> None:
+        if self._nav_session and self._nav_session.active:
+            await self._nav_session.stop()
+            self.log_info("Navigation snapshot session stopped.")
+        self._nav_session = None
+
     def _set_geomagnetics_provider(self, mode: str) -> None:
         mode_l = mode.lower()
         if mode_l in ("auto", "default"):
@@ -594,10 +687,12 @@ class BeelineApp(App):
                 self._manual_geomagnetics_provider,
                 log=self.log_system,
             )
+            self._refresh_nav_position_source()
             self.log_info(f"Geomagnetics provider set to {self._geomagnetics_provider.name}.")
             return
         if mode_l in ("manual", "man"):
             self._geomagnetics_provider = self._manual_geomagnetics_provider
+            self._refresh_nav_position_source()
             self.log_info("Geomagnetics provider set to manual.")
             return
         if mode_l in ("helper", "app"):
@@ -610,6 +705,7 @@ class BeelineApp(App):
                 primary,
                 self._manual_geomagnetics_provider,
             )
+            self._refresh_nav_position_source()
             self.log_info(f"Geomagnetics provider set to {self._geomagnetics_provider.name}.")
             return
         if mode_l in ("macos", "mac"):
@@ -622,6 +718,7 @@ class BeelineApp(App):
                 primary,
                 self._manual_geomagnetics_provider,
             )
+            self._refresh_nav_position_source()
             self.log_info(f"Geomagnetics provider set to {self._geomagnetics_provider.name}.")
             return
         self.log_info("Usage: geomagnetics_provider <auto|manual|macos|helper>")
@@ -894,17 +991,20 @@ class BeelineApp(App):
                 await self._wait_for_screen_change(screen)
                 self._set_last_nav_loop(None)
             await self._apply_firmware_delay_if_needed()
-            await conn.send(proto.set_ride_status(int(time.time())))
+            await conn.send(proto.set_ride_status(0))
             if caps is None or caps["supports_moving_state"]:
                 await conn.send(proto.set_moving_state(MovingState.MOVING))
             else:
                 self.log_info("Moving state not supported on this model; skipping.")
+            await self._start_nav_session_if_ready()
             self.log_info("Ride started.")
         except asyncio.CancelledError:
             self.log_info("Sequence cancelled.")
+            await self._stop_nav_session()
             self._set_ride_active(False)
         except Exception as e:
             self.log_error(f"Start ride failed: {e}")
+            await self._stop_nav_session()
             self._set_ride_active(False)
         finally:
             self._sequence_name = ""
@@ -933,6 +1033,7 @@ class BeelineApp(App):
                 self.log_info("Ride ended.")
                 self._app_status_override = PhoneAppStatus.BACKGROUND
                 self._set_ride_active(False)
+                await self._stop_nav_session()
                 return
             allow_arrow_short_up = bool(
                 caps
@@ -988,6 +1089,7 @@ class BeelineApp(App):
             self._reset_tracker_snapshot()
             self._app_status_override = PhoneAppStatus.BACKGROUND
             self._set_ride_active(False)
+            await self._stop_nav_session()
         except asyncio.TimeoutError:
             self.log_error("Timed out waiting for device confirmation.")
             try:
@@ -1052,6 +1154,7 @@ class BeelineApp(App):
                 detail = str(e) or type(e).__name__
                 self.log_error(f"Connection failed: {detail}")
                 return
+            conn.on_rx(self._handle_device_rx)
             self.conn = conn
             self.device_manager.mark_known(event.address)
             if not self.device_manager.get_default():
@@ -1144,6 +1247,7 @@ class BeelineApp(App):
                 elif cmd_obj.name == "end_ride":
                     self._app_status_override = PhoneAppStatus.BACKGROUND
                     self._set_ride_active(False)
+                    await self._stop_nav_session()
                 elif cmd_obj.name == "app_status":
                     s = args[0].lower()
                     if s in ("fg", "foreground", "riding"):
@@ -1229,6 +1333,7 @@ class BeelineApp(App):
             except ValueError:
                 self.log_info("Usage: geomagnetics_location <lat> <lon> [alt_m]")
                 return
+            self._manual_nav_position_source.set_position(Position(latitude=lat, longitude=lon))
             sample = compute_wmm_sample(lat, lon, alt_m)
             if sample is None:
                 self.log_error("WMM model unavailable (install pywmm).")
@@ -1252,6 +1357,8 @@ class BeelineApp(App):
                 self.log_info("Geomagnetics sample sent.")
             else:
                 self.log_info("Geomagnetics sample set (will send when connected).")
+            if self._ride_active:
+                await self._start_nav_session_if_ready()
 
         elif cmd == "geomagnetics":
             if not self.conn or not self.conn.is_connected:
@@ -1301,6 +1408,34 @@ class BeelineApp(App):
 
         elif cmd == "s_end_ride":
             self._sequence_worker = self._run_end_ride_sequence()
+
+        elif cmd == "nav_destination":
+            try:
+                lat = float(args[0])
+                lon = float(args[1])
+            except ValueError:
+                self.log_info("Usage: nav_destination <lat> <lon>")
+                return
+            self._nav_destination = Position(latitude=lat, longitude=lon)
+            self.log_info(f"Nav destination set: lat={lat:.6f} lon={lon:.6f}")
+            if self._ride_active:
+                await self._stop_nav_session()
+                await self._start_nav_session_if_ready()
+
+        elif cmd == "nav_position":
+            try:
+                lat = float(args[0])
+                lon = float(args[1])
+                speed = float(args[2]) if len(args) > 2 else None
+                heading = float(args[3]) if len(args) > 3 else None
+            except ValueError:
+                self.log_info("Usage: nav_position <lat> <lon> [speed_mps] [heading_deg]")
+                return
+            pos = Position(latitude=lat, longitude=lon, speed=speed, heading=heading)
+            self._manual_nav_position_source.set_position(pos)
+            self.log_info(f"Nav position set: lat={lat:.6f} lon={lon:.6f}")
+            if self._ride_active:
+                await self._start_nav_session_if_ready()
 
 
 def run() -> None:

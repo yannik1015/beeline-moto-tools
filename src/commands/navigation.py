@@ -185,4 +185,11 @@ COMMANDS: list[Command] = [
         name="notification", usage="notification <type> [dur]", handler=cmd_notification,
         arg_completions={0: _enum_names(NotificationType)},
     ),
+    Command(name="nav_destination", usage="nav_destination <lat> <lon>", handler=None, min_args=2),
+    Command(
+        name="nav_position",
+        usage="nav_position <lat> <lon> [speed_mps] [heading_deg]",
+        handler=None,
+        min_args=2,
+    ),
 ]
