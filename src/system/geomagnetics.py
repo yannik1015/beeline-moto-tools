@@ -115,6 +115,18 @@ class FallbackGeomagneticsProvider:
             return manual
         return self._primary.get_sample()
 
+    def get_location(self) -> tuple[float, float, float] | None:
+        getter = getattr(self._primary, "get_location", None)
+        if callable(getter):
+            return getter()
+        return None
+
+    def get_speed_heading(self) -> tuple[float | None, float | None]:
+        getter = getattr(self._primary, "get_speed_heading", None)
+        if callable(getter):
+            return getter()
+        return None, None
+
 
 def _default_helper_path() -> Path:
     repo_root = Path(__file__).resolve().parents[2]
@@ -136,6 +148,8 @@ class HelperWMMGeomagneticsProvider:
             raise RuntimeError(f"Helper not found: {self._helper_path}")
         self._lock = threading.Lock()
         self._last_location: tuple[float, float, float] | None = None
+        self._last_speed: float | None = None
+        self._last_heading: float | None = None
         self.last_location_time: float | None = None
         self._proc = subprocess.Popen(
             [str(self._helper_path)],
@@ -165,8 +179,26 @@ class HelperWMMGeomagneticsProvider:
                 lat = float(payload["lat"])
                 lon = float(payload["lon"])
                 alt = float(payload.get("alt_m", 0.0))
+                speed = payload.get("speed_mps")
+                heading = payload.get("course_deg")
+                speed_val = None
+                heading_val = None
+                try:
+                    speed_val = float(speed)
+                    if speed_val < 0:
+                        speed_val = None
+                except Exception:
+                    speed_val = None
+                try:
+                    heading_val = float(heading)
+                    if heading_val < 0:
+                        heading_val = None
+                except Exception:
+                    heading_val = None
                 with self._lock:
                     self._last_location = (lat, lon, alt)
+                    self._last_speed = speed_val
+                    self._last_heading = heading_val
                     self.last_location_time = time.monotonic()
             except Exception:
                 if self._log:
@@ -179,6 +211,14 @@ class HelperWMMGeomagneticsProvider:
             return None
         lat, lon, alt = loc
         return compute_wmm_sample(lat, lon, alt)
+
+    def get_location(self) -> tuple[float, float, float] | None:
+        with self._lock:
+            return self._last_location
+
+    def get_speed_heading(self) -> tuple[float | None, float | None]:
+        with self._lock:
+            return self._last_speed, self._last_heading
 
 
 class MacOSWMMGeomagneticsProvider:
@@ -296,6 +336,32 @@ class MacOSWMMGeomagneticsProvider:
             return sample
         except Exception:
             return None
+
+    def get_location(self) -> tuple[float, float, float] | None:
+        if self._location is None:
+            return None
+        try:
+            coord = self._location.coordinate()
+            lat = coord.latitude
+            lon = coord.longitude
+            alt = float(self._location.altitude() or 0.0)
+            return lat, lon, alt
+        except Exception:
+            return None
+
+    def get_speed_heading(self) -> tuple[float | None, float | None]:
+        if self._location is None:
+            return None, None
+        try:
+            speed = float(self._location.speed())
+            heading = float(self._location.course())
+            if speed < 0:
+                speed = None
+            if heading < 0:
+                heading = None
+            return speed, heading
+        except Exception:
+            return None, None
 
 
 def build_default_geomagnetics_provider(

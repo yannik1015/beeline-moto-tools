@@ -32,11 +32,18 @@ final class LocationDelegate: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last else { return }
         let coord = loc.coordinate
-        emit([
+        var payload: [String: Any] = [
             "lat": coord.latitude,
             "lon": coord.longitude,
             "alt_m": loc.altitude,
-        ])
+        ]
+        if loc.speed >= 0 {
+            payload["speed_mps"] = loc.speed
+        }
+        if loc.course >= 0 {
+            payload["course_deg"] = loc.course
+        }
+        emit(payload)
     }
 }
 
