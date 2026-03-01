@@ -1,107 +1,116 @@
 """Enum parsers shared by command handlers."""
 
-from ..ble import protocol as proto
+from ..types import (
+    Junction,
+    LoopScreen,
+    MovingState,
+    NavOverlay,
+    NotificationType,
+    RouteStatus,
+    Screen,
+    ScreenLoop,
+)
 
 
-def parse_screen(arg: str) -> proto.Screen:
+def parse_screen(arg: str) -> Screen:
     """Parse screen name or ID."""
     try:
-        return proto.Screen(int(arg))
+        return Screen(int(arg))
     except (ValueError, KeyError):
         pass
     name = arg.upper().replace("-", "_").replace(" ", "_")
     try:
-        return proto.Screen[name]
+        return Screen[name]
     except KeyError:
-        names = [s.name.lower() for s in proto.Screen]
+        names = [s.name.lower() for s in Screen]
         raise ValueError(f"Unknown screen '{arg}'. Options: {', '.join(names)}")
 
 
-def parse_junction(arg: str) -> proto.Junction:
+def parse_junction(arg: str) -> Junction:
     """Parse junction type name."""
     name = arg.upper().replace("-", "_").replace(" ", "_")
     try:
-        return proto.Junction[name]
+        return Junction[name]
     except KeyError:
-        names = [j.name.lower() for j in proto.Junction]
+        names = [j.name.lower() for j in Junction]
         raise ValueError(f"Unknown junction '{arg}'. Options: {', '.join(names)}")
 
 
-def parse_screen_loop(arg: str) -> proto.ScreenLoop:
+def parse_screen_loop(arg: str) -> ScreenLoop:
     """Parse screen loop name or ID."""
     try:
-        return proto.ScreenLoop(int(arg))
+        return ScreenLoop(int(arg))
     except (ValueError, KeyError):
         pass
     name = arg.upper().replace("-", "_").replace(" ", "_")
     try:
-        return proto.ScreenLoop[name]
+        return ScreenLoop[name]
     except KeyError:
-        names = [s.name.lower() for s in proto.ScreenLoop]
+        names = [s.name.lower() for s in ScreenLoop]
         raise ValueError(f"Unknown screen loop '{arg}'. Options: {', '.join(names)}")
 
 
-def parse_loop_screen(arg: str) -> proto.LoopScreen:
+def parse_loop_screen(arg: str) -> LoopScreen:
     """Parse loop screen name or ID."""
     try:
-        return proto.LoopScreen(int(arg))
+        return LoopScreen(int(arg))
     except (ValueError, KeyError):
         pass
     name = arg.upper().replace("-", "_").replace(" ", "_")
     try:
-        return proto.LoopScreen[name]
+        return LoopScreen[name]
     except KeyError:
-        names = [s.name.lower() for s in proto.LoopScreen]
+        names = [s.name.lower() for s in LoopScreen]
         raise ValueError(f"Unknown loop screen '{arg}'. Options: {', '.join(names)}")
 
 
-def parse_nav_overlay(arg: str) -> proto.NavOverlay:
+def parse_nav_overlay(arg: str) -> NavOverlay:
     """Parse navigation overlay name or ID."""
     try:
-        return proto.NavOverlay(int(arg))
+        return NavOverlay(int(arg))
     except (ValueError, KeyError):
         pass
     name = arg.upper().replace("-", "_").replace(" ", "_")
     try:
-        return proto.NavOverlay[name]
+        return NavOverlay[name]
     except KeyError:
-        names = [s.name.lower() for s in proto.NavOverlay]
+        names = [s.name.lower() for s in NavOverlay]
         raise ValueError(f"Unknown overlay '{arg}'. Options: {', '.join(names)}")
 
 
-def parse_notification(arg: str) -> proto.NotificationType:
+def parse_notification(arg: str) -> NotificationType:
     """Parse notification type name or ID."""
     try:
-        return proto.NotificationType(int(arg))
+        return NotificationType(int(arg))
     except (ValueError, KeyError):
         pass
     name = arg.upper().replace("-", "_").replace(" ", "_")
     try:
-        return proto.NotificationType[name]
+        return NotificationType[name]
     except KeyError:
-        names = [s.name.lower() for s in proto.NotificationType]
+        names = [s.name.lower() for s in NotificationType]
         raise ValueError(f"Unknown notification '{arg}'. Options: {', '.join(names)}")
 
 
-def parse_moving_state(arg: str) -> proto.MovingState:
+def parse_moving_state(arg: str) -> MovingState:
     """Parse moving state name or ID."""
     try:
-        return proto.MovingState(int(arg))
+        return MovingState(int(arg))
     except (ValueError, KeyError):
         pass
     name = arg.upper().replace("-", "_").replace(" ", "_")
     try:
-        return proto.MovingState[name]
+        return MovingState[name]
     except KeyError:
-        names = [s.name.lower() for s in proto.MovingState]
+        names = [s.name.lower() for s in MovingState]
         raise ValueError(f"Unknown moving state '{arg}'. Options: {', '.join(names)}")
 
 
-def parse_route_status(arg: str) -> proto.RouteStatus:
+def parse_route_status(arg: str) -> RouteStatus:
     """Parse route status name."""
     name = arg.upper().replace("-", "_").replace(" ", "_")
     try:
-        return proto.RouteStatus[name]
+        return RouteStatus[name]
     except KeyError:
-        names = [s.name.lower() for s in proto.RouteStatus]
+        names = [s.name.lower() for s in RouteStatus]
         raise ValueError(f"Unknown route status '{arg}'. Options: {', '.join(names)}")

@@ -6,7 +6,7 @@ from textual.containers import Vertical
 from textual.message import Message
 from textual.widgets import ListView, ListItem, Static
 
-from ..ble.protocol import ChargeStatus, battery_indicator
+from ..types import ChargeStatus, battery_indicator
 
 
 PANEL_HINTS = """\

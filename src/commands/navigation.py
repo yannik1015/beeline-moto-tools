@@ -5,6 +5,15 @@ from __future__ import annotations
 import textwrap
 
 from ..ble import protocol as proto
+from ..types import (
+    Junction,
+    LoopScreen,
+    NavOverlay,
+    NotificationType,
+    RouteStatus,
+    Screen,
+    ScreenLoop,
+)
 from . import Command, CommandContext
 from .parsers import (
     parse_junction,
@@ -48,7 +57,7 @@ async def cmd_speed_limit(ctx: CommandContext, args: list[str]) -> None:
 async def cmd_screen(ctx: CommandContext, args: list[str]) -> None:
     if not args:
         ctx.log_info("Usage: screen <name|id>")
-        opts = ", ".join(s.name.lower() for s in proto.Screen)
+        opts = ", ".join(s.name.lower() for s in Screen)
         for line in textwrap.wrap(f"  Options: {opts}", width=72, subsequent_indent="    "):
             ctx.log_info(line)
         return
@@ -59,8 +68,8 @@ async def cmd_screen(ctx: CommandContext, args: list[str]) -> None:
 async def cmd_screen_v3(ctx: CommandContext, args: list[str]) -> None:
     if len(args) < 2:
         ctx.log_info("Usage: screen_v3 <loop> <screen>")
-        loops = ", ".join(s.name.lower() for s in proto.ScreenLoop)
-        screens = ", ".join(s.name.lower() for s in proto.LoopScreen)
+        loops = ", ".join(s.name.lower() for s in ScreenLoop)
+        screens = ", ".join(s.name.lower() for s in LoopScreen)
         ctx.log_info(f"  Loops: {loops}")
         ctx.log_info(f"  Screens: {screens}")
         return
@@ -72,7 +81,7 @@ async def cmd_screen_v3(ctx: CommandContext, args: list[str]) -> None:
 async def cmd_nav_overlay(ctx: CommandContext, args: list[str]) -> None:
     if not args:
         ctx.log_info("Usage: nav_overlay <type> [duration_10ms]")
-        opts = ", ".join(s.name.lower() for s in proto.NavOverlay)
+        opts = ", ".join(s.name.lower() for s in NavOverlay)
         ctx.log_info(f"  Options: {opts}")
         return
     overlay = parse_nav_overlay(args[0])
@@ -96,7 +105,7 @@ async def cmd_junction(ctx: CommandContext, args: list[str]) -> None:
 async def cmd_route_status(ctx: CommandContext, args: list[str]) -> None:
     if not args:
         ctx.log_info("Usage: route_status <status>")
-        opts = ", ".join(s.name.lower() for s in proto.RouteStatus)
+        opts = ", ".join(s.name.lower() for s in RouteStatus)
         for line in textwrap.wrap(f"  Options: {opts}", width=72, subsequent_indent="    "):
             ctx.log_info(line)
         return
@@ -132,7 +141,7 @@ async def cmd_time_remaining(ctx: CommandContext, args: list[str]) -> None:
 async def cmd_notification(ctx: CommandContext, args: list[str]) -> None:
     if not args:
         ctx.log_info("Usage: notification <type> [duration_secs]")
-        opts = ", ".join(s.name.lower() for s in proto.NotificationType)
+        opts = ", ".join(s.name.lower() for s in NotificationType)
         ctx.log_info(f"  Options: {opts}")
         return
     notif = parse_notification(args[0])
@@ -149,23 +158,23 @@ COMMANDS: list[Command] = [
     Command(name="speed_limit", usage="speed_limit <value>", handler=cmd_speed_limit, min_args=1),
     Command(
         name="screen", usage="screen <name|id>", handler=cmd_screen,
-        arg_completions={0: _enum_names(proto.Screen)},
+        arg_completions={0: _enum_names(Screen)},
     ),
     Command(
         name="screen_v3", usage="screen_v3 <loop> <screen>", handler=cmd_screen_v3,
-        arg_completions={0: _enum_names(proto.ScreenLoop), 1: _enum_names(proto.LoopScreen)},
+        arg_completions={0: _enum_names(ScreenLoop), 1: _enum_names(LoopScreen)},
     ),
     Command(
         name="nav_overlay", usage="nav_overlay <type> [dur]", handler=cmd_nav_overlay,
-        arg_completions={0: _enum_names(proto.NavOverlay)},
+        arg_completions={0: _enum_names(NavOverlay)},
     ),
     Command(
         name="junction", usage="junction <type> [exit] [road]", handler=cmd_junction,
-        arg_completions={0: _enum_names(proto.Junction)},
+        arg_completions={0: _enum_names(Junction)},
     ),
     Command(
         name="route_status", usage="route_status <status>", handler=cmd_route_status,
-        arg_completions={0: _enum_names(proto.RouteStatus)},
+        arg_completions={0: _enum_names(RouteStatus)},
     ),
     Command(name="route_progress", usage="route_progress <0-100>", handler=cmd_route_progress, min_args=1),
     Command(name="distance_to_dest", usage="distance_to_dest <meters>", handler=cmd_distance_to_dest, min_args=1),
@@ -174,6 +183,6 @@ COMMANDS: list[Command] = [
     Command(name="time_remaining", usage="time_remaining <HH:MM>", handler=cmd_time_remaining, min_args=1),
     Command(
         name="notification", usage="notification <type> [dur]", handler=cmd_notification,
-        arg_completions={0: _enum_names(proto.NotificationType)},
+        arg_completions={0: _enum_names(NotificationType)},
     ),
 ]

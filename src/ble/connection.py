@@ -8,9 +8,9 @@ from bleak import BleakClient
 from bleak.backends.device import BLEDevice
 
 from ..devices import DeviceInfo
+from ..types import ChargeStatus
 from .protocol import (
     TX_UUID, RX_UUID, BATTERY_UUID, SERVICE_UUID,
-    ChargeStatus,
     format_command, decode_rx, get_firmware_version,
     get_hardware_version, get_device_id, get_mac_address, get_charge_status,
     parse_firmware_version, parse_hardware_version, parse_device_id, parse_mac_address,

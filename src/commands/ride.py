@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..ble import protocol as proto
+from ..types import MovingState, PhoneAppStatus
 from . import Command, CommandContext
 from .parsers import parse_moving_state
 
@@ -13,15 +14,15 @@ def _enum_names(enum_cls: type) -> list[str]:
 
 async def cmd_end_ride(ctx: CommandContext, args: list[str]) -> None:
     await ctx.conn.send(proto.end_ride_status())
-    await ctx.conn.send(proto.set_phone_app_status(proto.PhoneAppStatus.BACKGROUND))
+    await ctx.conn.send(proto.set_phone_app_status(PhoneAppStatus.BACKGROUND))
 
 
 async def cmd_app_status(ctx: CommandContext, args: list[str]) -> None:
     s = args[0].lower()
     if s in ("fg", "foreground", "riding"):
-        status = proto.PhoneAppStatus.FOREGROUND_OR_RIDING
+        status = PhoneAppStatus.FOREGROUND_OR_RIDING
     elif s in ("bg", "background"):
-        status = proto.PhoneAppStatus.BACKGROUND
+        status = PhoneAppStatus.BACKGROUND
     else:
         ctx.log_error("Use 'foreground'/'fg' or 'background'/'bg'.")
         return
@@ -63,7 +64,7 @@ COMMANDS: list[Command] = [
     ),
     Command(
         name="moving_state", usage="moving_state <state>", handler=cmd_moving_state, min_args=1,
-        arg_completions={0: _enum_names(proto.MovingState)},
+        arg_completions={0: _enum_names(MovingState)},
     ),
     Command(
         name="end_ride_button", usage="end_ride_button <on|off>", handler=cmd_end_ride_button, min_args=1,

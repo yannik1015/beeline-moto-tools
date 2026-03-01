@@ -7,6 +7,24 @@ All multi-byte integers use big-endian (network) byte order.
 import enum
 import struct
 
+from ..types import (
+    Button,
+    ChargeStatus,
+    DismissReason,
+    Junction,
+    LoopScreen,
+    MovingState,
+    NavOverlay,
+    NotificationType,
+    OrientationState,
+    PhoneAppStatus,
+    RouteStatus,
+    RxNotification,
+    Screen,
+    ScreenLoop,
+    UserEvent,
+)
+
 
 # GATT UUIDs
 SERVICE_UUID = "C5D70001-C45D-4F12-8693-7EF838E96446"
@@ -60,211 +78,6 @@ class Command(enum.IntEnum):
     SET_ELEVATION_DATA = 41
     SET_CLIMB_STATE = 42
     SET_DESTINATIONS = 43
-
-
-class Screen(enum.IntEnum):
-    NAVIGATION = 0
-    SPEEDOMETER = 1
-    CLOCK = 2
-    BACKLIGHT = 3
-    BATTERY_INFO = 4
-    RIDE_SUMMARY = 5
-    END_RIDE_CONFIRMATION = 6
-    WHERE_TO = 7
-    PAIRING_DETAILS = 8
-    UNPAIR_CONFIRMATION = 9
-    CLOCK_DISCONNECTED = 10
-    COMPASS_NORTH_DISCONNECTED = 11
-    BATTERY_INFO_DISCONNECTED = 12
-    UNPAIR_DISCONNECTED = 13
-    UNPAIR_CONFIRMATION_DISCONNECTED = 14
-    BATTERY_INFO_AWAITING_DESTINATION = 15
-    HW_TEST = 16
-    HW_TEST_COMPLETE = 17
-    CALIBRATION = 18
-    CURRENT_STATS = 19
-    SETTINGS_CALIBRATE = 20
-    SETTINGS_UNPAIR = 21
-    SETTINGS_ABOUT = 22
-    SETTINGS_EXIT = 23
-    SETTINGS_FIRMWARE_VERSION = 24
-    SETTINGS_ENTRY = 25
-    SETTINGS_ENTRY_RIDING = 26
-    SETTINGS_ENTRY_IDLE = 27
-    SETTINGS_ENTRY_DISCONNECTED = 28
-    NAVIGATION_ALIGNMENT = 29
-    REROUTING_ERROR = 30
-    RIDE_STATS_DISTANCE = 31
-    RIDE_STATS_TIME = 32
-    SETTINGS_REG_INFO = 33
-    BRIGHTNESS = 34
-    NAVIGATION_MAP = 35
-    RETURN_TO_LAST_SCREEN = 36
-    RIDE_BRIGHTNESS_ADJUST = 37
-    RIDE_JOURNEY_INFO = 38
-    RIDE_MANUAL_PAUSE = 39
-    UNKNOWN = 40
-
-
-class ScreenLoop(enum.IntEnum):
-    """V3 firmware screen-loop type (da.d.b — byte[2] of 5-byte events)."""
-    NONE = 0
-    IDLE = 1
-    IDLE_DISCONNECTED = 2
-    TRACKING = 3
-    ARROW_NAVIGATION = 4
-    MAP_NAVIGATION = 5
-    SETTING = 6
-    TEST = 7
-
-
-class LoopScreen(enum.IntEnum):
-    """V3 firmware screen within a loop (da.d.c — byte[3] of 5-byte events).
-
-    Different numbering from the legacy Screen enum.
-    """
-    NONE = 0
-    HOME = 1
-    BATTERY = 2
-    ENTERING_SETTINGS_MENU = 3
-    CLOCK = 4
-    ARROW_NAVIGATION = 5
-    MAP_NAVIGATION = 6
-    JOURNEY_INFORMATION = 7
-    SPEEDOMETER = 8
-    TRACKING = 9
-    MANUAL_PAUSE = 10
-    DISTANCE_STATISTICS = 11
-    TIME_STATISTICS = 12
-    RIDE_SUMMARY = 13
-    CONFIRM_END_RIDE = 14
-    REROUTE_ERROR = 15
-    SETTINGS_ABOUT = 16
-    SETTINGS_LEGAL = 17
-    SETTINGS_UNPAIR = 18
-    SETTINGS_PAIRED_WITH = 19
-    SETTINGS_UNPAIR_CONFIRMATION = 20
-    SETTINGS_EXIT = 21
-    SETTINGS_FIRMWARE_VERSION = 22
-    SETTINGS_LEGAL_FCC = 23
-    SETTINGS_LEGAL_CE = 24
-    SETTINGS_LEGAL_CONTACT = 25
-    ADJUST_BRIGHTNESS = 26
-    ORIENTATION_ALIGNMENT = 27
-    SETTINGS_RESET = 29
-    SETTINGS_RESET_CONFIRMATION = 30
-    START_RIDE = 38
-    CONFIRM_START_RIDE = 39
-    ELEVATION_OVERVIEW = 40
-    DESTINATIONS_MENU = 41
-    PLACES = 42
-    ROUTES = 43
-    PREVIOUS_SCREEN = 192
-
-
-class NotificationType(enum.IntEnum):
-    """Notification type for NOTIFICATION_SCREEN_CHANGE (da.b)."""
-    NONE = 0
-    LOW_BATTERY = 1
-    CHARGING = 2
-    SAD_FACE = 3
-    HAPPY_FACE = 4
-    RESUME_RIDE = 5
-    STOP_RIDE = 6
-    PAUSE_RIDE = 7
-    CONNECTION_LOST = 8
-    RECONNECTED = 9
-    ONBOARDING_END_RIDE = 10
-    ONBOARDING_STOP_RIDE = 11
-    ONBOARDING_ROAD_RATE_POSITIVE = 12
-    ONBOARDING_ROAD_RATE_NEGATIVE = 13
-    OOBE_GREETING = 14
-    MABEL = 15
-    LOCATION_PERMISSION_REQUIRED = 16
-    LOCATION_SERVICES_REQUIRED = 17
-    CLIMB_COMPLETE = 18
-
-
-class DismissReason(enum.IntEnum):
-    """Notification dismiss reason (da.b.a)."""
-    DISPLAYED = 0
-    DISMISSED_BY_USER = 1
-    DISMISSED_DUE_TO_TIMEOUT = 2
-    DISMISSED_AS_NO_LONGER_RELEVANT = 3
-
-
-class NavOverlay(enum.IntEnum):
-    DISTANCE = 0
-    NONE = 1
-    NEXT_WAYPOINT = 2
-    PREVIOUS_WAYPOINT = 3
-    REROUTING = 4
-
-
-class RouteStatus(enum.IntEnum):
-    ON_ROUTE = 0
-    OFF_ROUTE_REROUTE_ENABLED = 1
-    OFF_ROUTE_REROUTING = 2
-    OFF_ROUTE_REROUTE_DISABLED = 3
-    OFF_ROUTE_REROUTE_CANCELLED = 4
-    OFF_ROUTE_REROUTE_FAILED_GENERIC = 5
-    OFF_ROUTE_REROUTE_FAILED_NO_CONNECTION = 6
-    OFF_ROUTE_REROUTE_FAILED_NO_ROUTES = 7
-
-
-class Junction(enum.IntEnum):
-    """Junction indicator values (NOT ordinals — custom short values)."""
-    NO_JUNCTION = 0x0000
-    ROUNDABOUT_CLOCKWISE = 0x0100
-    ROUNDABOUT_ANTI_CLOCKWISE = 0x0101
-    FORK_LEFT = 0x0200
-    FORK_RIGHT = 0x0201
-    KEEP_LEFT = 0x0300
-    KEEP_RIGHT = 0x0301
-    ARRIVE_STRAIGHT = 0x1000
-    ARRIVE_LEFT = 0x1001
-    ARRIVE_RIGHT = 0x1002
-    DEPART_STRAIGHT = 0x1003
-    DEPART_LEFT = 0x1004
-    DEPART_RIGHT = 0x1005
-    END_OF_ROAD_LEFT = 0x1006
-    END_OF_ROAD_RIGHT = 0x1007
-    FORK_STRAIGHT = 0x1008
-    FORK_SLIGHT_LEFT = 0x1009
-    FORK_SLIGHT_RIGHT = 0x100A
-    TURN_LEFT = 0x100B
-    TURN_RIGHT = 0x100C
-    TURN_SHARP_LEFT = 0x100D
-    TURN_SHARP_RIGHT = 0x100E
-    TURN_SLIGHT_LEFT = 0x100F
-    TURN_SLIGHT_RIGHT = 0x1010
-    STRAIGHT = 0x1011
-    MERGE_LEFT = 0x1012
-    MERGE_RIGHT = 0x1013
-    MERGE_SLIGHT_LEFT = 0x1014
-    MERGE_SLIGHT_RIGHT = 0x1015
-    OFF_RAMP_LEFT = 0x1016
-    OFF_RAMP_RIGHT = 0x1017
-    OFF_RAMP_SLIGHT_LEFT = 0x1018
-    OFF_RAMP_SLIGHT_RIGHT = 0x1019
-    ROUNDABOUT_LHS_LEFT = 0x101A
-    ROUNDABOUT_LHS_RIGHT = 0x101B
-    ROUNDABOUT_LHS_SHARP_LEFT = 0x101C
-    ROUNDABOUT_LHS_SHARP_RIGHT = 0x101D
-    ROUNDABOUT_LHS_SLIGHT_LEFT = 0x101E
-    ROUNDABOUT_LHS_SLIGHT_RIGHT = 0x101F
-    ROUNDABOUT_LHS_STRAIGHT = 0x1020
-    ROUNDABOUT_RHS_LEFT = 0x1021
-    ROUNDABOUT_RHS_RIGHT = 0x1022
-    ROUNDABOUT_RHS_SHARP_LEFT = 0x1023
-    ROUNDABOUT_RHS_SHARP_RIGHT = 0x1024
-    ROUNDABOUT_RHS_SLIGHT_LEFT = 0x1025
-    ROUNDABOUT_RHS_SLIGHT_RIGHT = 0x1026
-    ROUNDABOUT_RHS_STRAIGHT = 0x1027
-    U_TURN_LEFT = 0x1028
-    U_TURN_RIGHT = 0x1029
-    DOG_LEG_LEFT_RIGHT = 0x102A
-    DOG_LEG_RIGHT_LEFT = 0x102B
 
 
 # ---------------------------------------------------------------------------
@@ -560,11 +373,6 @@ def set_phone_battery_level(percent: int) -> bytes:
     return bytes([Command.SET_PHONE_BATTERY_LEVEL, max(0, min(100, percent))])
 
 
-class PhoneAppStatus(enum.IntEnum):
-    FOREGROUND_OR_RIDING = 0
-    BACKGROUND = 1
-
-
 def set_phone_app_status(status: PhoneAppStatus) -> bytes:
     """Set phone app status on device."""
     return bytes([Command.SET_PHONE_APP_STATUS, int(status)])
@@ -677,11 +485,6 @@ def set_time_remaining(hours: int, minutes: int) -> bytes:
     return bytes([Command.SET_TIME_REMAINING, hours & 0xFF, minutes & 0xFF])
 
 
-class MovingState(enum.IntEnum):
-    STATIONARY = 0
-    MOVING = 1
-
-
 def set_moving_state(state: MovingState) -> bytes:
     """Set moving state."""
     return bytes([Command.SET_MOVING_STATE, int(state)])
@@ -710,78 +513,6 @@ def format_command(data: bytes) -> str:
         name = f"UNKNOWN(0x{cmd_byte:02X})"
     hex_str = " ".join(f"{b:02X}" for b in data)
     return f"{name}: {hex_str}"
-
-
-class RxNotification(enum.IntEnum):
-    """Device-to-phone RX notification types (different from TX commands)."""
-    RESERVED = 0
-    FIRMWARE_VERSION = 1
-    HARDWARE_VERSION = 2
-    DEVICE_UNIQUE_IDENTIFIER = 3
-    USER_TRIGGERED_EVENT = 4
-    POWER_STATUS = 5
-    MAGNETIC_DATA_SAMPLE = 6
-    SENSOR_DATA_SAMPLE = 7
-    MAGNETIC_CALIBRATION = 8
-    GYROSCOPE_CALIBRATION = 9
-    MAC_ADDRESS = 10
-    ORIENTATION_STATE_CHANGE = 11
-    FRAMES_PER_SECOND = 12
-    GYROSCOPE_READING = 13
-
-
-class UserEvent(enum.IntEnum):
-    """User-triggered event sub-types (byte[1] of USER_TRIGGERED_EVENT)."""
-    RESERVED = 0
-    BACKLIGHT_CHANGE = 1
-    LOCATION_RATING = 2
-    SCREEN_CHANGE = 3
-    END_RIDE = 4
-    BUTTON_PRESS_SHORT = 5
-    BUTTON_PRESS_LONG = 6
-    RESUME_RIDE = 7
-    PAUSE_RIDE = 8
-    NOTIFICATION_SCREEN_CHANGE = 9
-    WAYPOINT_SKIP = 10
-    REQUEST_START_RIDE = 11
-
-
-class Button(enum.IntEnum):
-    """Physical button direction."""
-    UP = 1
-    RIGHT = 2
-    DOWN = 4
-    LEFT = 8
-
-
-class ChargeStatus(enum.IntEnum):
-    """Battery charge status."""
-    DISCHARGING = 0
-    CHARGING = 1
-    NO_BATTERY = 2
-    CHARGED = 3
-
-
-def battery_indicator(pct: int, status: ChargeStatus) -> str:
-    """Format a battery indicator string like '🔋 50%'."""
-    if status == ChargeStatus.CHARGING:
-        icon = "\u26a1\ufe0f"
-    elif pct > 50:
-        icon = "\U0001f50b"
-    else:
-        icon = "\U0001faab"
-    return f"{icon} {pct}%"
-
-
-class OrientationState(enum.IntEnum):
-    """Device orientation state."""
-    OFF = 0
-    RIDE_START = 1
-    LOCKING = 2
-    RIDING = 3
-    WARN_GPS = 4
-    WARN_BT = 5
-    MAGNETIC_CALIBRATING = 6
 
 
 def _enum_name(enum_cls: type, value: int) -> str:

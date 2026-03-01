@@ -18,6 +18,15 @@ from ..ble.connection import BeelineConnection
 from ..ble import protocol as proto
 from ..commands import COMMAND_MAP, CommandContext
 from ..devices import DeviceManager
+from ..types import (
+    ChargeStatus,
+    MovingState,
+    PhoneAppStatus,
+    RxNotification,
+    Screen,
+    UserEvent,
+    battery_indicator,
+)
 from .device_info_modal import DeviceInfoModal
 from .devices_panel import DevicesPanel
 from .suggester import CommandSuggester
@@ -252,7 +261,7 @@ class BeelineApp(App):
             pass
 
     @property
-    def _battery(self) -> tuple[int, proto.ChargeStatus] | None:
+    def _battery(self) -> tuple[int, ChargeStatus] | None:
         """Read battery state from the connection, if available."""
         if self.conn and self.conn.is_connected and self.conn.charge_status:
             return self.conn.charge_status
@@ -352,7 +361,7 @@ class BeelineApp(App):
                 pct, status = battery
                 entry = self.device_manager._find(self.conn.address)
                 name = entry.name if entry else self.conn.address
-                widget.update(Text(f"{name}  {proto.battery_indicator(pct, status)}"))
+                widget.update(Text(f"{name}  {battery_indicator(pct, status)}"))
             else:
                 widget.update("")
         except Exception:
@@ -391,16 +400,16 @@ class BeelineApp(App):
             self.log_info("No sequence running.")
 
     @work(thread=False)
-    async def _run_start_ride_sequence(self, screen: proto.Screen) -> None:
+    async def _run_start_ride_sequence(self, screen: Screen) -> None:
         """Full start-ride sequence."""
         conn = self.conn
         self._sequence_name = "start_ride"
         try:
-            await conn.send(proto.set_phone_app_status(proto.PhoneAppStatus.FOREGROUND_OR_RIDING))
+            await conn.send(proto.set_phone_app_status(PhoneAppStatus.FOREGROUND_OR_RIDING))
             await conn.send(proto.set_screen(screen))
             await asyncio.sleep(0.5)
             await conn.send(proto.set_ride_status(int(time.time())))
-            await conn.send(proto.set_moving_state(proto.MovingState.MOVING))
+            await conn.send(proto.set_moving_state(MovingState.MOVING))
             self.log_info("Ride started.")
         except asyncio.CancelledError:
             self.log_info("Sequence cancelled.")
@@ -417,18 +426,18 @@ class BeelineApp(App):
         self._sequence_name = "end_ride"
         try:
             await conn.send(proto.set_end_ride_button(True))
-            await conn.send(proto.set_screen(proto.Screen.END_RIDE_CONFIRMATION))
+            await conn.send(proto.set_screen(Screen.END_RIDE_CONFIRMATION))
             self.log_info("Waiting for button press on device...")
 
             await conn.wait_for_rx(
-                lambda d: len(d) >= 2 and d[0] == proto.RxNotification.USER_TRIGGERED_EVENT and d[1] == proto.UserEvent.END_RIDE,
+                lambda d: len(d) >= 2 and d[0] == RxNotification.USER_TRIGGERED_EVENT and d[1] == UserEvent.END_RIDE,
                 timeout=30.0,
             )
 
             self.log_info("Device confirmed — ending ride.")
             await conn.send(proto.end_ride_status())
-            await conn.send(proto.set_screen(proto.Screen.RIDE_SUMMARY))
-            await conn.send(proto.set_phone_app_status(proto.PhoneAppStatus.BACKGROUND))
+            await conn.send(proto.set_screen(Screen.RIDE_SUMMARY))
+            await conn.send(proto.set_phone_app_status(PhoneAppStatus.BACKGROUND))
             await conn.send(proto.set_end_ride_button(False))
             self.log_info("Ride ended.")
         except asyncio.TimeoutError:
@@ -605,9 +614,9 @@ class BeelineApp(App):
         elif cmd in ("start_ride", "s_start_ride"):
             mode = args[0].lower() if args else "arrow"
             if mode == "map":
-                screen = proto.Screen.NAVIGATION_MAP
+                screen = Screen.NAVIGATION_MAP
             elif mode == "arrow":
-                screen = proto.Screen.NAVIGATION
+                screen = Screen.NAVIGATION
             else:
                 self.log_error("Unknown mode. Use 'arrow' or 'map'.")
                 return
