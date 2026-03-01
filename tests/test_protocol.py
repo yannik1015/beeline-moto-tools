@@ -382,8 +382,10 @@ class TestSetDestinations:
 
 
 class TestSetRouteProgressIndeterminate:
-    def test_returns_two_bytes(self):
-        assert proto.set_route_progress_indeterminate() == bytes([0x1A, 0xFF])
+    def test_returns_five_bytes(self):
+        assert proto.set_route_progress_indeterminate() == bytes(
+            [0x1A, 0xFF, 0xFF, 0xFF, 0xFF]
+        )
 
 
 class TestSetNavigationScreen:

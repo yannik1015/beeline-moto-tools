@@ -86,7 +86,7 @@ SET_DISTANCE(0)                             → [0x08, 0x00, 0x00, 0x00, 0x00]
 
 Two missing commands identified by tracing the production APK's ride coordinator (`zc/c.java` → `e9/` package) and ride mode controller (`ba/b.java`):
 
-1. **SET_ROUTE_PROGRESS(0xFF)** — The production app initializes an "indeterminate" progress state (`s9/b.java`) before entering navigation. Firmware-gated: newer firmware uses `[0x1A, 0xFF, 0xFF, 0xFF, 0xFF]`, older uses `[0x1A, 0xFF]`. Using 2-byte form for compatibility.
+1. **SET_ROUTE_PROGRESS(0xFF)** — The production app initializes an "indeterminate" progress state (`s9/b.java`) before entering navigation. Firmware-gated: >= v4.3 uses `[0x1A, 0xFF, 0xFF, 0xFF, 0xFF]`, older uses `[0x1A, 0xFF]`. Device is on v4.3.773, so using 5-byte form.
 
 2. **3-second overlay transition** — `ba/b.java` method `k()` sends NEXT_WAYPOINT overlay → waits 3s → DISTANCE overlay. The APK uses `ShowNavigationScreenV2` (3-byte SET_SCREEN `[0x0D, 0x00, overlay]`), but on our device **the 3-byte SET_SCREEN breaks navigation** (see item 3 above). Using `SET_NAVIGATION_OVERLAY` (`0x0E`) instead.
 
@@ -94,7 +94,7 @@ Two missing commands identified by tracing the production APK's ride coordinator
 
 ```
 SET_PHONE_APP_STATUS(FOREGROUND_OR_RIDING)  → [0x28, 0x00]
-SET_ROUTE_PROGRESS(indeterminate)           → [0x1A, 0xFF]
+SET_ROUTE_PROGRESS(indeterminate)           → [0x1A, 0xFF, 0xFF, 0xFF, 0xFF]
 SET_SCREEN(NAVIGATION)                      → [0x0D, 0x00]  (V2 2-byte)
 SET_RIDE_STATUS(1)                          → [0x16, 0x00, 0x00, 0x00, 0x01]
 SET_NAVIGATION_OVERLAY(NEXT_WAYPOINT)       → [0x0E, 0x02, 0x00]
