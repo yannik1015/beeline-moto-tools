@@ -64,12 +64,47 @@ async def cmd_destinations(ctx: CommandContext, args: list[str]) -> None:
 
 COMMANDS: list[Command] = [
     Command(
+        name="broadcasts",
+        usage="broadcasts <on|off>",
+        handler=None,
+        min_args=1,
+        needs_connection=False,
+        arg_completions={0: sorted(["off", "on"])},
+    ),
+    Command(
         name="backlight", usage="backlight <on|off>", handler=cmd_backlight, min_args=1,
         arg_completions={0: sorted(["off", "on"])},
     ),
     Command(name="beep", usage="beep [count] [on] [off]", handler=cmd_beep),
     Command(name="led", usage="led <fx> <r> <g> <b>", handler=cmd_led),
     Command(name="phone_battery", usage="phone_battery <0-100>", handler=cmd_phone_battery, min_args=1),
+    Command(
+        name="geomagnetics",
+        usage="geomagnetics <decl> <incl> <field>",
+        handler=None,
+        min_args=3,
+    ),
+    Command(
+        name="geomagnetics_provider",
+        usage="geomagnetics_provider <auto|manual|macos|helper>",
+        handler=None,
+        min_args=1,
+        needs_connection=False,
+        arg_completions={0: sorted(["auto", "helper", "macos", "manual"])},
+    ),
+    Command(
+        name="geomagnetics_status",
+        usage="geomagnetics_status",
+        handler=None,
+        needs_connection=False,
+    ),
+    Command(
+        name="geomagnetics_location",
+        usage="geomagnetics_location <lat> <lon> [alt_m]",
+        handler=None,
+        min_args=2,
+        needs_connection=False,
+    ),
     Command(name="setting", usage="setting <type> <value>", handler=cmd_setting, min_args=2),
     Command(name="reboot", usage="reboot", handler=cmd_reboot),
     Command(name="raw", usage="raw <hex bytes>", handler=cmd_raw, min_args=1),

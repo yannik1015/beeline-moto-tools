@@ -2,3 +2,6 @@ bleak>=0.21.0
 textual>=0.70.0
 pytest>=7.0
 pytest-asyncio>=0.21
+pywmm>=1.1.1
+pyobjc-core>=10.0; platform_system == "Darwin"
+pyobjc-framework-CoreLocation>=10.0; platform_system == "Darwin"

@@ -373,6 +373,23 @@ def set_phone_battery_level(percent: int) -> bytes:
     return bytes([Command.SET_PHONE_BATTERY_LEVEL, max(0, min(100, percent))])
 
 
+def set_geo_magnetics(declination: float, inclination: float, field_strength: float) -> bytes:
+    """Set geomagnetics values.
+
+    The Android app rounds declination/inclination after scaling by 1000 and
+    sends all three values as big-endian 32-bit integers.
+    """
+    decl = max(-2147483648, min(2147483647, round(declination * 1000.0)))
+    incl = max(-2147483648, min(2147483647, round(inclination * 1000.0)))
+    field = max(-2147483648, min(2147483647, round(field_strength)))
+    return (
+        bytes([Command.SET_GEO_MAGNETICS])
+        + _int32_be(decl)
+        + _int32_be(incl)
+        + _int32_be(field)
+    )
+
+
 def set_phone_app_status(status: PhoneAppStatus) -> bytes:
     """Set phone app status on device."""
     return bytes([Command.SET_PHONE_APP_STATUS, int(status)])

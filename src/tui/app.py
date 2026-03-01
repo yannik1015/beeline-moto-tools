@@ -29,6 +29,16 @@ from ..types import (
     UserEvent,
     battery_indicator,
 )
+from ..system.host_battery import get_host_battery_level
+from ..system.geomagnetics import (
+    GeomagneticsSample,
+    ManualGeomagneticsProvider,
+    FallbackGeomagneticsProvider,
+    MacOSWMMGeomagneticsProvider,
+    HelperWMMGeomagneticsProvider,
+    build_default_geomagnetics_provider,
+    compute_wmm_sample,
+)
 from .device_info_modal import DeviceInfoModal
 from .devices_panel import DevicesPanel
 from .suggester import CommandSuggester
@@ -83,6 +93,11 @@ Misc:
   beep [count] [on] [off]    Play beeps
   led <fx> <r> <g> <b>       Set LED effect + color
   phone_battery <0-100>      Set phone battery level
+  geomagnetics <d> <i> <f>   Set geomagnetics sample
+  geomagnetics_provider <m>  Select geomagnetics provider
+  geomagnetics_status        Show geomagnetics status
+  geomagnetics_location <l>  Compute geomagnetics from lat/lon
+  broadcasts <on|off>        Toggle background broadcasts
   setting <type> <value>     Set device setting
   reboot                     Reboot device
 
@@ -203,8 +218,27 @@ class BeelineApp(App):
         self.device_manager = DeviceManager()
         self._sequence_worker: Worker | None = None
         self._battery_timer = None
+        self._app_status_timer = None
+        self._phone_battery_timer = None
+        self._geomagnetics_timer = None
         self._tracker_snapshot_seen = False
         self._last_nav_loop: ScreenLoop | None = None
+        self._background_broadcasts_enabled = True
+        self._phone_battery_level: int | None = None
+        self._phone_battery_source: str | None = None
+        self._manual_geomagnetics_provider = ManualGeomagneticsProvider()
+        self._geomagnetics_provider = build_default_geomagnetics_provider(
+            self._manual_geomagnetics_provider,
+            log=self.log_system,
+        )
+        self._last_geomagnetics_sent: float | None = None
+        self._last_geomagnetics_sample_time: float | None = None
+        self._last_geomagnetics_sample: GeomagneticsSample | None = None
+        self._last_app_status_sent: PhoneAppStatus | None = None
+        self._app_status_override: PhoneAppStatus | None = None
+        self._ride_active = False
+        self._logged_missing_phone_battery = False
+        self._logged_missing_geomagnetics = False
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -228,6 +262,10 @@ class BeelineApp(App):
     def on_mount(self) -> None:
         self.query_one(CommandInput).focus()
         self.auto_reconnect()
+        try:
+            self.log_system(f"Geomagnetics provider: {self._geomagnetics_provider.name}")
+        except Exception:
+            pass
 
     def action_show_help(self) -> None:
         self.help_visible = not self.help_visible
@@ -282,6 +320,7 @@ class BeelineApp(App):
 
     async def action_quit_app(self) -> None:
         self._stop_battery_polling()
+        self._stop_background_broadcasts()
         if self.conn and self.conn.is_connected:
             await self.conn.disconnect()
         self.exit()
@@ -351,6 +390,7 @@ class BeelineApp(App):
                 self.device_manager._save()
             self._refresh_device_list()
             self._start_battery_polling()
+            self._refresh_background_broadcasts()
         except Exception as e:
             detail = str(e) or type(e).__name__
             self.log_error(f"Auto-reconnect failed: {detail}")
@@ -395,6 +435,206 @@ class BeelineApp(App):
             self._battery_timer.stop()
             self._battery_timer = None
         self._update_status_battery()
+
+    def _effective_app_status(self) -> PhoneAppStatus:
+        if self._app_status_override is not None:
+            return self._app_status_override
+        return PhoneAppStatus.FOREGROUND_OR_RIDING if self._ride_active else PhoneAppStatus.BACKGROUND
+
+    def _set_background_broadcasts_enabled(self, enabled: bool) -> None:
+        if self._background_broadcasts_enabled == enabled:
+            return
+        self._background_broadcasts_enabled = enabled
+        state = "enabled" if enabled else "disabled"
+        self.log_info(f"Background broadcasts {state}.")
+        self._refresh_background_broadcasts()
+
+    def _refresh_background_broadcasts(self) -> None:
+        if not self._background_broadcasts_enabled or not self.conn or not self.conn.is_connected:
+            self._stop_background_broadcasts()
+            return
+        self._refresh_app_status_broadcasts()
+        self._start_phone_battery_broadcasts()
+        self._start_geomagnetics_broadcasts()
+
+    def _stop_background_broadcasts(self) -> None:
+        self._stop_app_status_broadcasts()
+        self._stop_phone_battery_broadcasts()
+        self._stop_geomagnetics_broadcasts()
+
+    def _refresh_app_status_broadcasts(self) -> None:
+        if not self._background_broadcasts_enabled or not self.conn or not self.conn.is_connected:
+            self._stop_app_status_broadcasts()
+            return
+        status = self._effective_app_status()
+        if status == PhoneAppStatus.FOREGROUND_OR_RIDING:
+            if self._app_status_timer is None:
+                self._app_status_timer = self.set_interval(15, self._queue_send_app_status)
+            self._queue_send_app_status()
+        else:
+            self._stop_app_status_broadcasts()
+            if self._last_app_status_sent != PhoneAppStatus.BACKGROUND:
+                self._queue_send_app_status(PhoneAppStatus.BACKGROUND)
+
+    def _stop_app_status_broadcasts(self) -> None:
+        if self._app_status_timer is not None:
+            self._app_status_timer.stop()
+            self._app_status_timer = None
+
+    def _queue_send_app_status(self, status: PhoneAppStatus | None = None) -> None:
+        self._send_app_status(status)
+
+    @work(thread=False)
+    async def _send_app_status(self, status: PhoneAppStatus | None = None) -> None:
+        if not self.conn or not self.conn.is_connected:
+            return
+        if status is None:
+            status = self._effective_app_status()
+        try:
+            await self.conn.send(proto.set_phone_app_status(status))
+            self._last_app_status_sent = status
+        except Exception:
+            pass
+
+    def _start_phone_battery_broadcasts(self) -> None:
+        if self._phone_battery_timer is None:
+            self._phone_battery_timer = self.set_interval(60, self._queue_send_phone_battery)
+        self._queue_send_phone_battery()
+
+    def _stop_phone_battery_broadcasts(self) -> None:
+        if self._phone_battery_timer is not None:
+            self._phone_battery_timer.stop()
+            self._phone_battery_timer = None
+
+    def _queue_send_phone_battery(self) -> None:
+        self._send_phone_battery()
+
+    @work(thread=False)
+    async def _send_phone_battery(self) -> None:
+        if not self.conn or not self.conn.is_connected:
+            return
+        if self._phone_battery_source != "manual":
+            host_level = get_host_battery_level()
+            if host_level is not None:
+                self._phone_battery_level = host_level
+                self._phone_battery_source = "host"
+                self._logged_missing_phone_battery = False
+        if self._phone_battery_level is None:
+            if not self._logged_missing_phone_battery:
+                self.log_info(
+                    "Phone battery unavailable (host battery not detected); "
+                    "set via phone_battery to enable broadcasts."
+                )
+                self._logged_missing_phone_battery = True
+            return
+        try:
+            await self.conn.send(proto.set_phone_battery_level(self._phone_battery_level))
+        except Exception:
+            pass
+
+    def _start_geomagnetics_broadcasts(self) -> None:
+        if self._geomagnetics_timer is None:
+            self._geomagnetics_timer = self.set_interval(60, self._queue_send_geomagnetics)
+        self._queue_send_geomagnetics()
+
+    def _stop_geomagnetics_broadcasts(self) -> None:
+        if self._geomagnetics_timer is not None:
+            self._geomagnetics_timer.stop()
+            self._geomagnetics_timer = None
+
+    def _queue_send_geomagnetics(self) -> None:
+        self._send_geomagnetics()
+
+    @work(thread=False)
+    async def _send_geomagnetics(self) -> None:
+        if not self.conn or not self.conn.is_connected:
+            return
+        sample = self._geomagnetics_provider.get_sample()
+        if sample is None:
+            if not self._logged_missing_geomagnetics:
+                self.log_info("Geomagnetics sample missing; set via geomagnetics to enable broadcasts.")
+                self._logged_missing_geomagnetics = True
+            return
+        now = time.monotonic()
+        self._last_geomagnetics_sample_time = now
+        self._last_geomagnetics_sample = sample
+        if self._last_geomagnetics_sent is not None:
+            if (now - self._last_geomagnetics_sent) < 300:
+                return
+        try:
+            await self.conn.send(
+                proto.set_geo_magnetics(
+                    sample.declination,
+                    sample.inclination,
+                    sample.field_strength,
+                )
+            )
+            self._last_geomagnetics_sent = now
+        except Exception:
+            pass
+
+    def _set_phone_battery_level(self, level: int) -> None:
+        level = max(0, min(100, level))
+        self._phone_battery_level = level
+        self._phone_battery_source = "manual"
+        self._logged_missing_phone_battery = False
+
+    def _set_ride_active(self, active: bool) -> None:
+        if self._ride_active == active:
+            return
+        self._ride_active = active
+        if active:
+            self._app_status_override = None
+        self._refresh_app_status_broadcasts()
+
+    def _set_geomagnetics_provider(self, mode: str) -> None:
+        mode_l = mode.lower()
+        if mode_l in ("auto", "default"):
+            self._geomagnetics_provider = build_default_geomagnetics_provider(
+                self._manual_geomagnetics_provider,
+                log=self.log_system,
+            )
+            self.log_info(f"Geomagnetics provider set to {self._geomagnetics_provider.name}.")
+            return
+        if mode_l in ("manual", "man"):
+            self._geomagnetics_provider = self._manual_geomagnetics_provider
+            self.log_info("Geomagnetics provider set to manual.")
+            return
+        if mode_l in ("helper", "app"):
+            try:
+                primary = HelperWMMGeomagneticsProvider(log=self.log_system)
+            except Exception as exc:
+                self.log_error(f"Helper geomagnetics provider unavailable: {exc}")
+                return
+            self._geomagnetics_provider = FallbackGeomagneticsProvider(
+                primary,
+                self._manual_geomagnetics_provider,
+            )
+            self.log_info(f"Geomagnetics provider set to {self._geomagnetics_provider.name}.")
+            return
+        if mode_l in ("macos", "mac"):
+            try:
+                primary = MacOSWMMGeomagneticsProvider(log=self.log_system)
+            except Exception as exc:
+                self.log_error(f"macOS geomagnetics provider unavailable: {exc}")
+                return
+            self._geomagnetics_provider = FallbackGeomagneticsProvider(
+                primary,
+                self._manual_geomagnetics_provider,
+            )
+            self.log_info(f"Geomagnetics provider set to {self._geomagnetics_provider.name}.")
+            return
+        self.log_info("Usage: geomagnetics_provider <auto|manual|macos|helper>")
+
+    def _format_age(self, timestamp: float | None) -> str:
+        if timestamp is None:
+            return "n/a"
+        age = max(0.0, time.monotonic() - timestamp)
+        if age < 60:
+            return f"{age:.1f}s"
+        if age < 3600:
+            return f"{age / 60:.1f}m"
+        return f"{age / 3600:.1f}h"
 
     def _cancel_sequence(self) -> None:
         """Cancel the currently running sequence, if any."""
@@ -610,7 +850,9 @@ class BeelineApp(App):
         conn = self.conn
         self._sequence_name = "start_ride"
         try:
+            self._set_ride_active(True)
             self._reset_tracker_snapshot()
+            self._app_status_override = None
             caps = self._get_device_capabilities(log_missing=True)
             if caps:
                 self.log_info(
@@ -660,8 +902,10 @@ class BeelineApp(App):
             self.log_info("Ride started.")
         except asyncio.CancelledError:
             self.log_info("Sequence cancelled.")
+            self._set_ride_active(False)
         except Exception as e:
             self.log_error(f"Start ride failed: {e}")
+            self._set_ride_active(False)
         finally:
             self._sequence_name = ""
             self._sequence_worker = None
@@ -687,6 +931,8 @@ class BeelineApp(App):
                 await conn.send(proto.set_phone_app_status(PhoneAppStatus.BACKGROUND))
                 await conn.send(proto.set_end_ride_button(False))
                 self.log_info("Ride ended.")
+                self._app_status_override = PhoneAppStatus.BACKGROUND
+                self._set_ride_active(False)
                 return
             allow_arrow_short_up = bool(
                 caps
@@ -740,6 +986,8 @@ class BeelineApp(App):
             await conn.send(proto.set_end_ride_button(False))
             self.log_info("Ride ended.")
             self._reset_tracker_snapshot()
+            self._app_status_override = PhoneAppStatus.BACKGROUND
+            self._set_ride_active(False)
         except asyncio.TimeoutError:
             self.log_error("Timed out waiting for device confirmation.")
             try:
@@ -790,6 +1038,7 @@ class BeelineApp(App):
         if self.conn and self.conn.is_connected:
             if self.conn.address == event.address:
                 self._stop_battery_polling()
+                self._stop_background_broadcasts()
                 await self.conn.disconnect()
                 self.conn = None
             else:
@@ -814,11 +1063,13 @@ class BeelineApp(App):
                     entry.device_info = info
                     self.device_manager._save()
             self._start_battery_polling()
+            self._refresh_background_broadcasts()
         self._refresh_device_list()
 
     async def on_devices_panel_forget_requested(self, event: DevicesPanel.ForgetRequested) -> None:
         if self.conn and self.conn.is_connected and self.conn.address == event.address:
             self._stop_battery_polling()
+            self._stop_background_broadcasts()
             await self.conn.disconnect()
             self.conn = None
         self.device_manager.forget(event.address)
@@ -888,6 +1139,19 @@ class BeelineApp(App):
                 await cmd_obj.handler(ctx, args)
                 if cmd_obj.name == "ride_stats":
                     self._note_tracker_snapshot_seen("ride_stats command")
+                elif cmd_obj.name == "phone_battery":
+                    self._set_phone_battery_level(int(args[0]))
+                elif cmd_obj.name == "end_ride":
+                    self._app_status_override = PhoneAppStatus.BACKGROUND
+                    self._set_ride_active(False)
+                elif cmd_obj.name == "app_status":
+                    s = args[0].lower()
+                    if s in ("fg", "foreground", "riding"):
+                        self._app_status_override = PhoneAppStatus.FOREGROUND_OR_RIDING
+                        self._refresh_app_status_broadcasts()
+                    elif s in ("bg", "background"):
+                        self._app_status_override = PhoneAppStatus.BACKGROUND
+                        self._refresh_app_status_broadcasts()
             else:
                 await self._handle_special(cmd_obj.name, args)
 
@@ -903,6 +1167,15 @@ class BeelineApp(App):
                 await self.conn.disconnect()
             self.exit()
 
+        elif cmd == "broadcasts":
+            arg = args[0].lower()
+            if arg in ("on", "1", "true", "yes", "enable", "enabled"):
+                self._set_background_broadcasts_enabled(True)
+            elif arg in ("off", "0", "false", "no", "disable", "disabled"):
+                self._set_background_broadcasts_enabled(False)
+            else:
+                self.log_info("Usage: broadcasts <on|off>")
+
         elif cmd == "log":
             if not self.conn:
                 self.log_error("Not connected.")
@@ -912,6 +1185,97 @@ class BeelineApp(App):
             else:
                 for i, msg in enumerate(self.conn._rx_log):
                     self.log_info(f"  [{i}] {proto.decode_rx(msg)}")
+
+        elif cmd == "geomagnetics_provider":
+            self._set_geomagnetics_provider(args[0])
+
+        elif cmd == "geomagnetics_status":
+            provider = self._geomagnetics_provider
+            self.log_info(f"Geomagnetics provider: {provider.name}")
+            if isinstance(provider, MacOSWMMGeomagneticsProvider):
+                status = provider.authorization_status_label() or "unknown"
+                self.log_info(f"CoreLocation authorization: {status}")
+            elif isinstance(provider, FallbackGeomagneticsProvider):
+                primary = getattr(provider, "_primary", None)
+                if isinstance(primary, MacOSWMMGeomagneticsProvider):
+                    status = primary.authorization_status_label() or "unknown"
+                    self.log_info(f"CoreLocation authorization: {status}")
+                elif isinstance(primary, HelperWMMGeomagneticsProvider):
+                    loc_ts = getattr(primary, "last_location_time", None)
+                    self.log_info(f"Helper last fix: age={self._format_age(loc_ts)}")
+            elif isinstance(provider, HelperWMMGeomagneticsProvider):
+                loc_ts = getattr(provider, "last_location_time", None)
+                self.log_info(f"Helper last fix: age={self._format_age(loc_ts)}")
+            sample_age = self._format_age(self._last_geomagnetics_sample_time)
+            sent_age = self._format_age(self._last_geomagnetics_sent)
+            if self._last_geomagnetics_sample:
+                s = self._last_geomagnetics_sample
+                self.log_info(
+                    "Last sample: "
+                    f"decl={s.declination:.3f} "
+                    f"incl={s.inclination:.3f} "
+                    f"field={s.field_strength:.1f} "
+                    f"age={sample_age}"
+                )
+            else:
+                self.log_info(f"Last sample: n/a (age={sample_age})")
+            self.log_info(f"Last sent: age={sent_age}")
+
+        elif cmd == "geomagnetics_location":
+            try:
+                lat = float(args[0])
+                lon = float(args[1])
+                alt_m = float(args[2]) if len(args) > 2 else 0.0
+            except ValueError:
+                self.log_info("Usage: geomagnetics_location <lat> <lon> [alt_m]")
+                return
+            sample = compute_wmm_sample(lat, lon, alt_m)
+            if sample is None:
+                self.log_error("WMM model unavailable (install pywmm).")
+                return
+            if isinstance(self._geomagnetics_provider, FallbackGeomagneticsProvider):
+                self._geomagnetics_provider.set_manual_sample(sample)
+            elif isinstance(self._geomagnetics_provider, ManualGeomagneticsProvider):
+                self._geomagnetics_provider.set_sample(sample)
+            self._last_geomagnetics_sample_time = time.monotonic()
+            self._last_geomagnetics_sample = sample
+            self._logged_missing_geomagnetics = False
+            if self.conn and self.conn.is_connected:
+                await self.conn.send(
+                    proto.set_geo_magnetics(
+                        sample.declination,
+                        sample.inclination,
+                        sample.field_strength,
+                    )
+                )
+                self._last_geomagnetics_sent = time.monotonic()
+                self.log_info("Geomagnetics sample sent.")
+            else:
+                self.log_info("Geomagnetics sample set (will send when connected).")
+
+        elif cmd == "geomagnetics":
+            if not self.conn or not self.conn.is_connected:
+                self.log_error("Not connected.")
+                return
+            try:
+                decl = float(args[0])
+                incl = float(args[1])
+                field = float(args[2])
+            except ValueError:
+                self.log_info("Usage: geomagnetics <decl> <incl> <field>")
+                return
+            sample = GeomagneticsSample(
+                declination=decl,
+                inclination=incl,
+                field_strength=field,
+            )
+            if isinstance(self._geomagnetics_provider, FallbackGeomagneticsProvider):
+                self._geomagnetics_provider.set_manual_sample(sample)
+            elif isinstance(self._geomagnetics_provider, ManualGeomagneticsProvider):
+                self._geomagnetics_provider.set_sample(sample)
+            self._logged_missing_geomagnetics = False
+            await self.conn.send(proto.set_geo_magnetics(decl, incl, field))
+            self._last_geomagnetics_sent = time.monotonic()
 
         elif cmd in ("start_ride", "s_start_ride"):
             mode = "arrow"
