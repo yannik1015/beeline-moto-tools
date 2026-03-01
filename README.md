@@ -24,6 +24,25 @@ pip install -r requirements.txt
 python beeline.py
 ```
 
+### macOS Location Helper (for geomagnetics)
+
+If CoreLocation prompts are blocked in your terminal app, build and run the bundled helper app. It requests location permissions and streams fixes to the CLI.
+
+```bash
+tools/build_location_helper.sh
+codesign --deep --force --sign - tools/LocationHelper.app
+open tools/LocationHelper.app
+```
+
+Then in the TUI:
+
+```
+geomagnetics_provider helper
+geomagnetics_status
+```
+
+If you don’t see a prompt, check System Settings → Privacy & Security → Location Services and enable `LocationHelper`.
+
 ## Usage
 
 The CLI launches an interactive terminal UI. Type `help` or press `?` to see available commands. Press `q` to quit.

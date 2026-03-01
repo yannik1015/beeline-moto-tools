@@ -5,3 +5,7 @@ apk-analysis/apk/
 apk-analysis/decompiled/
 *.apk
 .DS_Store
+tools/LocationHelper.app/Contents/MacOS/LocationHelper
+tools/LocationHelper.app/Contents/_CodeSignature/
+tools/.swift-module-cache/
+tools/.swift-tmp/
