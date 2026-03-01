@@ -12,6 +12,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.reactive import reactive
 from textual.widgets import Header, Input, ListView, RichLog, Static
 from textual import work
+from textual.worker import Worker
 
 from .scanner import find_beelines, scan_all
 from .connection import BeelineConnection
@@ -62,6 +63,7 @@ Ride:
   moving_state <state>       Set moving state
   end_ride_button <on|off>   Show/hide end ride button
   ride_stats <dist> [elev] [spd] [time]  Set ride statistics
+  s_start_ride [arrow|map]   Start ride sequence (default: arrow)
   s_end_ride                 End ride with device confirmation
 
 Misc:
@@ -77,7 +79,13 @@ Raw:
   log                        Show RX log
 
   help / ?                   Show this help
-  quit / exit                Exit\
+  quit / exit                Exit
+
+Shortcuts:
+  /                          Toggle device panel
+  ?                          Toggle help
+  "                          Cancel running sequence
+  q                          Quit\
 """
 
 
@@ -279,6 +287,7 @@ class BeelineApp(App):
         self.conn: BeelineConnection | None = None
         self.history = CommandHistory()
         self.device_manager = DeviceManager()
+        self._sequence_worker: Worker | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -333,7 +342,7 @@ class BeelineApp(App):
         try:
             hints = self.query_one("#keyhints", Static)
             if name:
-                hints.update(Text(f"⟳ Running sequence: {name}  |  {DEFAULT_KEYHINTS}"))
+                hints.update(Text(f'⟳ Running sequence: {name}  |  [\"] cancel  |  {DEFAULT_KEYHINTS}'))
             else:
                 hints.update(Text(DEFAULT_KEYHINTS))
         except Exception:
@@ -359,6 +368,9 @@ class BeelineApp(App):
         elif event.value == "/":
             event.input.clear()
             self.devices_visible = not self.devices_visible
+        elif event.value == '"':
+            event.input.clear()
+            self._cancel_sequence()
         elif event.value == "q":
             event.input.clear()
             self.run_worker(self.action_quit_app())
@@ -414,6 +426,33 @@ class BeelineApp(App):
             self.log_error(f"Auto-reconnect failed: {detail}")
             self.devices_visible = True
 
+    def _cancel_sequence(self) -> None:
+        """Cancel the currently running sequence, if any."""
+        if self._sequence_worker and self._sequence_worker.is_running:
+            self._sequence_worker.cancel()
+        else:
+            self.log_info("No sequence running.")
+
+    @work(thread=False)
+    async def _run_start_ride_sequence(self, screen: proto.Screen) -> None:
+        """Full start-ride sequence."""
+        conn = self.conn
+        self._sequence_name = "start_ride"
+        try:
+            await conn.send(proto.set_phone_app_status(proto.PhoneAppStatus.FOREGROUND_OR_RIDING))
+            await conn.send(proto.set_screen(screen))
+            await asyncio.sleep(0.5)
+            await conn.send(proto.set_ride_status(int(time.time())))
+            await conn.send(proto.set_moving_state(proto.MovingState.MOVING))
+            self.log_info("Ride started.")
+        except asyncio.CancelledError:
+            self.log_info("Sequence cancelled.")
+        except Exception as e:
+            self.log_error(f"Start ride failed: {e}")
+        finally:
+            self._sequence_name = ""
+            self._sequence_worker = None
+
     @work(thread=False)
     async def _run_end_ride_sequence(self) -> None:
         """Full end-ride sequence with device confirmation."""
@@ -441,10 +480,17 @@ class BeelineApp(App):
                 await conn.send(proto.set_end_ride_button(False))
             except Exception:
                 pass
+        except asyncio.CancelledError:
+            self.log_info("Sequence cancelled.")
+            try:
+                await conn.send(proto.set_end_ride_button(False))
+            except Exception:
+                pass
         except Exception as e:
             self.log_error(f"Sequence error: {e}")
         finally:
             self._sequence_name = ""
+            self._sequence_worker = None
 
     # --- Device panel handlers ---
 
@@ -804,8 +850,7 @@ class BeelineApp(App):
                 else:
                     self.log_error("Unknown mode. Use 'arrow' or 'map'.")
                     return
-                await self.conn.send(proto.set_screen(screen))
-                await self.conn.send(proto.set_ride_status(int(time.time())))
+                self._sequence_worker = self._run_start_ride_sequence(screen)
 
             elif cmd == "end_ride":
                 if not self.conn or not self.conn.is_connected:
@@ -866,11 +911,25 @@ class BeelineApp(App):
                 time_s = int(args[3]) if len(args) > 3 else 0
                 await self.conn.send(proto.set_current_ride_stats(dist, elev, spd, time_s))
 
+            elif cmd == "s_start_ride":
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                mode = args[0].lower() if args else "arrow"
+                if mode == "map":
+                    screen = proto.Screen.NAVIGATION_MAP
+                elif mode == "arrow":
+                    screen = proto.Screen.NAVIGATION
+                else:
+                    self.log_error("Unknown mode. Use 'arrow' or 'map'.")
+                    return
+                self._sequence_worker = self._run_start_ride_sequence(screen)
+
             elif cmd == "s_end_ride":
                 if not self.conn or not self.conn.is_connected:
                     self.log_error("Not connected.")
                     return
-                self._run_end_ride_sequence()
+                self._sequence_worker = self._run_end_ride_sequence()
 
             elif cmd == "backlight":
                 if not args:

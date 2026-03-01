@@ -10,7 +10,7 @@ COMMANDS = sorted([
     "eta", "exit", "firmware", "gps_bearing", "hardware", "help",
     "junction", "led", "log", "mac", "moving_state", "nav_overlay",
     "notification", "phone_battery", "quit", "raw", "reboot", "ride_stats",
-    "route_progress", "route_status", "s_end_ride", "screen", "screen_v3", "setting",
+    "route_progress", "route_status", "s_end_ride", "s_start_ride", "screen", "screen_v3", "setting",
     "speed", "speed_limit", "start_ride", "time_remaining", "waypoint",
 ])
 
@@ -34,5 +34,6 @@ ARG_COMPLETIONS: dict[tuple[str, int], list[str]] = {
     ("backlight", 0): sorted(["on", "off"]),
     ("end_ride_button", 0): sorted(["on", "off"]),
     ("start_ride", 0): sorted(["arrow", "map"]),
+    ("s_start_ride", 0): sorted(["arrow", "map"]),
     ("eta", 0): ["clear"],
 }
