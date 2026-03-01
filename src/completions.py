@@ -10,7 +10,7 @@ COMMANDS = sorted([
     "eta", "exit", "firmware", "gps_bearing", "hardware", "help",
     "junction", "led", "log", "mac", "moving_state", "nav_overlay",
     "notification", "phone_battery", "quit", "raw", "reboot", "ride_stats",
-    "route_progress", "route_status", "screen", "screen_v3", "setting",
+    "route_progress", "route_status", "s_end_ride", "screen", "screen_v3", "setting",
     "speed", "speed_limit", "start_ride", "time_remaining", "waypoint",
 ])
 

@@ -62,6 +62,7 @@ Ride:
   moving_state <state>       Set moving state
   end_ride_button <on|off>   Show/hide end ride button
   ride_stats <dist> [elev] [spd] [time]  Set ride statistics
+  s_end_ride                 End ride with device confirmation
 
 Misc:
   backlight <on|off>         Toggle backlight
@@ -412,6 +413,38 @@ class BeelineApp(App):
             detail = str(e) or type(e).__name__
             self.log_error(f"Auto-reconnect failed: {detail}")
             self.devices_visible = True
+
+    @work(thread=False)
+    async def _run_end_ride_sequence(self) -> None:
+        """Full end-ride sequence with device confirmation."""
+        conn = self.conn
+        self._sequence_name = "end_ride"
+        try:
+            await conn.send(proto.set_end_ride_button(True))
+            await conn.send(proto.set_screen(proto.Screen.END_RIDE_CONFIRMATION))
+            self.log_info("Waiting for button press on device...")
+
+            await conn.wait_for_rx(
+                lambda d: len(d) >= 2 and d[0] == proto.RxNotification.USER_TRIGGERED_EVENT and d[1] == proto.UserEvent.END_RIDE,
+                timeout=30.0,
+            )
+
+            self.log_info("Device confirmed — ending ride.")
+            await conn.send(proto.end_ride_status())
+            await conn.send(proto.set_screen(proto.Screen.RIDE_SUMMARY))
+            await conn.send(proto.set_phone_app_status(proto.PhoneAppStatus.BACKGROUND))
+            await conn.send(proto.set_end_ride_button(False))
+            self.log_info("Ride ended.")
+        except asyncio.TimeoutError:
+            self.log_error("Timed out waiting for device confirmation.")
+            try:
+                await conn.send(proto.set_end_ride_button(False))
+            except Exception:
+                pass
+        except Exception as e:
+            self.log_error(f"Sequence error: {e}")
+        finally:
+            self._sequence_name = ""
 
     # --- Device panel handlers ---
 
@@ -832,6 +865,12 @@ class BeelineApp(App):
                 spd = int(float(args[2]) * 100) if len(args) > 2 else 0
                 time_s = int(args[3]) if len(args) > 3 else 0
                 await self.conn.send(proto.set_current_ride_stats(dist, elev, spd, time_s))
+
+            elif cmd == "s_end_ride":
+                if not self.conn or not self.conn.is_connected:
+                    self.log_error("Not connected.")
+                    return
+                self._run_end_ride_sequence()
 
             elif cmd == "backlight":
                 if not args:
