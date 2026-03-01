@@ -17,11 +17,6 @@ class DeviceInfo:
     hardware_version: str | None = None
     device_id: str | None = None
     mac_address: str | None = None
-    model_number: str | None = None
-    serial_number: str | None = None
-    firmware_revision: str | None = None
-    hardware_revision: str | None = None
-    manufacturer_name: str | None = None
     last_updated: str | None = None
 
     def to_dict(self) -> dict:

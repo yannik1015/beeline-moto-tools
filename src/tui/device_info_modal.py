@@ -78,11 +78,6 @@ class DeviceInfoModal(ModalScreen):
                     ("Hardware", info.hardware_version),
                     ("Device ID", info.device_id),
                     ("MAC Address", info.mac_address),
-                    ("Model", info.model_number),
-                    ("Serial", info.serial_number),
-                    ("FW Revision", info.firmware_revision),
-                    ("HW Revision", info.hardware_revision),
-                    ("Manufacturer", info.manufacturer_name),
                 ]
                 for label, value in rows:
                     display = value if value else "—"

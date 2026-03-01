@@ -125,17 +125,6 @@ class TestFetchDeviceInfo:
             return responses.get(data)
         conn.send_and_wait = mock_send_and_wait
 
-        gatt_reads = {
-            "00002A24-0000-1000-8000-00805F9B34FB": b"Moto II",
-            "00002A25-0000-1000-8000-00805F9B34FB": b"12345678",
-            "00002A26-0000-1000-8000-00805F9B34FB": b"1.0",
-            "00002A27-0000-1000-8000-00805F9B34FB": b"4",
-            "00002A29-0000-1000-8000-00805F9B34FB": b"Beeline",
-        }
-        async def mock_read_gatt_char(uuid):
-            return gatt_reads.get(uuid, b"")
-        conn._client.read_gatt_char = mock_read_gatt_char
-
         info = await conn.fetch_device_info()
 
         assert isinstance(info, DeviceInfo)
@@ -143,11 +132,6 @@ class TestFetchDeviceInfo:
         assert info.hardware_version == "product=123 rev=4 variant=5"
         assert info.device_id == "AABBCCDD"
         assert info.mac_address == "C0:1A:2B:3C:4D:5E"
-        assert info.model_number == "Moto II"
-        assert info.serial_number == "12345678"
-        assert info.firmware_revision == "1.0"
-        assert info.hardware_revision == "4"
-        assert info.manufacturer_name == "Beeline"
         assert info.last_updated is not None
 
     @pytest.mark.asyncio
@@ -161,15 +145,10 @@ class TestFetchDeviceInfo:
             return None
         conn.send_and_wait = mock_send_and_wait
 
-        async def mock_read_gatt_char(uuid):
-            raise Exception("not found")
-        conn._client.read_gatt_char = mock_read_gatt_char
-
         info = await conn.fetch_device_info()
 
         assert isinstance(info, DeviceInfo)
         assert info.firmware_version is None
-        assert info.model_number is None
         assert info.last_updated is not None
 
     @pytest.mark.asyncio

@@ -15,13 +15,6 @@ from .protocol import (
     parse_firmware_version, parse_hardware_version, parse_device_id, parse_mac_address,
 )
 
-# Standard GATT Device Information Service characteristic UUIDs
-MODEL_NUMBER_UUID = "00002A24-0000-1000-8000-00805F9B34FB"
-SERIAL_NUMBER_UUID = "00002A25-0000-1000-8000-00805F9B34FB"
-FIRMWARE_REVISION_UUID = "00002A26-0000-1000-8000-00805F9B34FB"
-HARDWARE_REVISION_UUID = "00002A27-0000-1000-8000-00805F9B34FB"
-MANUFACTURER_NAME_UUID = "00002A29-0000-1000-8000-00805F9B34FB"
-
 
 def _default_log(msg: str, level: str = "info") -> None:
     print(msg)
@@ -183,21 +176,6 @@ class BeelineConnection:
         mac_data = await self.send_and_wait(get_mac_address())
         if mac_data:
             info.mac_address = parse_mac_address(mac_data)
-
-        gatt_fields = [
-            (MODEL_NUMBER_UUID, "model_number"),
-            (SERIAL_NUMBER_UUID, "serial_number"),
-            (FIRMWARE_REVISION_UUID, "firmware_revision"),
-            (HARDWARE_REVISION_UUID, "hardware_revision"),
-            (MANUFACTURER_NAME_UUID, "manufacturer_name"),
-        ]
-        for uuid, field_name in gatt_fields:
-            try:
-                data = await self._client.read_gatt_char(uuid)
-                if data:
-                    setattr(info, field_name, data.decode("utf-8").strip())
-            except Exception:
-                pass
 
         return info
 
