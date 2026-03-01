@@ -9,6 +9,16 @@
 - [Binary Encodings](binary-encodings.md)
 - [RX Protocol Mapping](rx-protocol-mapping.md)
 - [Open Questions](open-questions.md)
+- [Gap Investigation: Ride-Start Gate](gap-ride-start-gate.md)
+- [Gap Investigation: Calibration and Time Sync](gap-calibration-time-sync.md)
+- [Gap Investigation: Notification Dismissals](gap-notification-dismissals.md)
+- [Gap Investigation: MAC Notification Handling](gap-mac-notification.md)
+
+# Gaps To Investigate
+- Ride-start gate only flips in onboarding, leaving the normal ride-start trigger unresolved. See `gap-ride-start-gate.md`.
+- Calibration/time-sync opcodes exist but appear unused and unsupported by tooling. See `gap-calibration-time-sync.md`.
+- Location/moving/climb notification screens lack dismissal handling notes. See `gap-notification-dismissals.md`.
+- MAC address notification is parsed but not consumed by the app. See `gap-mac-notification.md`.
 
 # Scope And Primary Files
 - Device interface: `apk-analysis/decompiled/sources/co/beeline/device/a0.java`
