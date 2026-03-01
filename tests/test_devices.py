@@ -180,3 +180,55 @@ class TestDeviceManagerPersistence:
         path.write_text("not json")
         mgr = DeviceManager(path=path)
         assert mgr.devices == []
+
+
+class TestDeviceInfoPersistence:
+    def test_device_entry_has_device_info(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Dev", is_beeline=True)
+        assert mgr.devices[0].device_info is None
+
+    def test_save_and_load_device_info(self, tmp_path):
+        path = tmp_path / "devices.json"
+        mgr = DeviceManager(path=path)
+        mgr.add_from_scan("AA:BB:CC", "Dev", is_beeline=True)
+        mgr.mark_known("AA:BB:CC")
+        mgr.devices[0].device_info = DeviceInfo(
+            firmware_version="1.0.3",
+            device_id="AABB",
+        )
+        mgr._save()
+
+        mgr2 = DeviceManager(path=path)
+        assert mgr2.devices[0].device_info is not None
+        assert mgr2.devices[0].device_info.firmware_version == "1.0.3"
+        assert mgr2.devices[0].device_info.device_id == "AABB"
+
+    def test_load_without_device_info_key(self, tmp_path):
+        """Old JSON format without device_info still loads."""
+        path = tmp_path / "devices.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "devices": [{
+                "address": "AA:BB:CC",
+                "name": "Dev",
+                "state": "known",
+                "is_default": False,
+                "is_beeline": True,
+            }]
+        }))
+        mgr = DeviceManager(path=path)
+        assert mgr.devices[0].device_info is None
+
+    def test_update_device_info(self, tmp_path):
+        mgr = DeviceManager(path=tmp_path / "devices.json")
+        mgr.add_from_scan("AA:BB:CC", "Dev", is_beeline=True)
+        mgr.mark_known("AA:BB:CC")
+        entry = mgr._find("AA:BB:CC")
+        entry.device_info = DeviceInfo(firmware_version="1.0.0")
+        mgr._save()
+        entry.device_info = DeviceInfo(firmware_version="2.0.0")
+        mgr._save()
+
+        mgr2 = DeviceManager(path=tmp_path / "devices.json")
+        assert mgr2.devices[0].device_info.firmware_version == "2.0.0"

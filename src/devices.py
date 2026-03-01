@@ -40,6 +40,7 @@ class DeviceEntry:
     state: DeviceState
     is_default: bool
     is_beeline: bool
+    device_info: DeviceInfo | None = None
 
 
 DEFAULT_DEVICES_PATH = Path.home() / ".beeline" / "devices.json"
@@ -109,12 +110,15 @@ class DeviceManager:
         try:
             data = json.loads(self.path.read_text())
             for d in data.get("devices", []):
+                info_data = d.get("device_info")
+                device_info = DeviceInfo.from_dict(info_data) if info_data else None
                 self.devices.append(DeviceEntry(
                     address=d["address"],
                     name=d["name"],
                     state=DeviceState(d["state"]),
                     is_default=d.get("is_default", False),
                     is_beeline=d.get("is_beeline", True),
+                    device_info=device_info,
                 ))
         except (FileNotFoundError, json.JSONDecodeError, KeyError):
             self.devices = []
@@ -129,6 +133,7 @@ class DeviceManager:
                     "state": d.state.value,
                     "is_default": d.is_default,
                     "is_beeline": d.is_beeline,
+                    **({"device_info": d.device_info.to_dict()} if d.device_info else {}),
                 }
                 for d in self.devices
                 if d.state == DeviceState.KNOWN
