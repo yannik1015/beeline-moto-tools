@@ -2,13 +2,35 @@
 
 import enum
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 
 class DeviceState(enum.Enum):
     SCANNED = "scanned"
     KNOWN = "known"
+
+
+@dataclass
+class DeviceInfo:
+    firmware_version: str | None = None
+    hardware_version: str | None = None
+    device_id: str | None = None
+    mac_address: str | None = None
+    model_number: str | None = None
+    serial_number: str | None = None
+    firmware_revision: str | None = None
+    hardware_revision: str | None = None
+    manufacturer_name: str | None = None
+    last_updated: str | None = None
+
+    def to_dict(self) -> dict:
+        return {f.name: getattr(self, f.name) for f in fields(self)}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "DeviceInfo":
+        valid = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in valid})
 
 
 @dataclass

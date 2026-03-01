@@ -3,7 +3,44 @@
 import json
 from pathlib import Path
 
-from src.devices import DeviceState, DeviceEntry, DeviceManager
+from src.devices import DeviceState, DeviceEntry, DeviceManager, DeviceInfo
+
+
+class TestDeviceInfo:
+    def test_create_default_nones(self):
+        info = DeviceInfo()
+        assert info.firmware_version is None
+        assert info.mac_address is None
+        assert info.last_updated is None
+
+    def test_create_with_values(self):
+        info = DeviceInfo(firmware_version="1.2.345", device_id="AABBCCDD")
+        assert info.firmware_version == "1.2.345"
+        assert info.device_id == "AABBCCDD"
+        assert info.hardware_version is None
+
+    def test_to_dict(self):
+        info = DeviceInfo(firmware_version="1.0.3", mac_address="AA:BB:CC:DD:EE:FF")
+        d = info.to_dict()
+        assert d["firmware_version"] == "1.0.3"
+        assert d["mac_address"] == "AA:BB:CC:DD:EE:FF"
+        assert d["hardware_version"] is None
+
+    def test_from_dict(self):
+        d = {"firmware_version": "1.0.3", "device_id": "AABB"}
+        info = DeviceInfo.from_dict(d)
+        assert info.firmware_version == "1.0.3"
+        assert info.device_id == "AABB"
+        assert info.mac_address is None
+
+    def test_from_dict_ignores_unknown_keys(self):
+        d = {"firmware_version": "1.0.3", "unknown_field": "value"}
+        info = DeviceInfo.from_dict(d)
+        assert info.firmware_version == "1.0.3"
+
+    def test_from_dict_empty(self):
+        info = DeviceInfo.from_dict({})
+        assert info.firmware_version is None
 
 
 class TestDeviceEntry:
