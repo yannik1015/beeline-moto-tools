@@ -34,7 +34,7 @@ class DevicesPanel(Vertical):
 
     DEFAULT_CSS = """
     DevicesPanel {
-        width: 30;
+        width: 44;
         display: none;
         border-right: tall $surface-lighten-2;
         padding: 0 1;
