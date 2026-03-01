@@ -762,6 +762,17 @@ class ChargeStatus(enum.IntEnum):
     CHARGED = 3
 
 
+def battery_indicator(pct: int, status: ChargeStatus) -> str:
+    """Format a battery indicator string like '🔋 50%'."""
+    if status == ChargeStatus.CHARGING:
+        icon = "\u26a1\ufe0f"
+    elif pct > 50:
+        icon = "\U0001f50b"
+    else:
+        icon = "\U0001faab"
+    return f"{icon} {pct}%"
+
+
 class OrientationState(enum.IntEnum):
     """Device orientation state."""
     OFF = 0

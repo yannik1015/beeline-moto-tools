@@ -252,18 +252,18 @@ class BeelineApp(App):
             pass
 
     @property
-    def _battery(self) -> tuple[int, str] | None:
+    def _battery(self) -> tuple[int, proto.ChargeStatus] | None:
         """Read battery state from the connection, if available."""
         if self.conn and self.conn.is_connected and self.conn.charge_status:
-            pct, status = self.conn.charge_status
-            return (pct, status.name)
+            return self.conn.charge_status
         return None
 
     def _refresh_device_list(self) -> None:
         try:
             panel = self.query_one("#devices-panel", DevicesPanel)
             connected_addr = self.conn.address if self.conn and self.conn.is_connected else None
-            panel.refresh_devices(self.device_manager.devices, connected_addr, self._battery)
+            panel.battery = self._battery
+            panel.refresh_devices(self.device_manager.devices, connected_addr)
         except Exception:
             pass
 
@@ -350,15 +350,9 @@ class BeelineApp(App):
             battery = self._battery
             if battery:
                 pct, status = battery
-                if status == "CHARGING":
-                    icon = "\u26a1\ufe0f"
-                elif pct > 50:
-                    icon = "\U0001f50b"
-                else:
-                    icon = "\U0001faab"
                 entry = self.device_manager._find(self.conn.address)
                 name = entry.name if entry else self.conn.address
-                widget.update(Text(f"{name}  {icon} {pct}%"))
+                widget.update(Text(f"{name}  {proto.battery_indicator(pct, status)}"))
             else:
                 widget.update("")
         except Exception:

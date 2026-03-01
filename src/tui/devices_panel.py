@@ -6,6 +6,8 @@ from textual.containers import Vertical
 from textual.message import Message
 from textual.widgets import ListView, ListItem, Static
 
+from ..ble.protocol import ChargeStatus, battery_indicator
+
 
 PANEL_HINTS = """\
 [s] scan  [S] scan all
@@ -25,7 +27,7 @@ class DeviceListItem(ListItem):
         is_beeline: bool,
         is_default: bool,
         css_class: str,
-        battery: tuple[int, str] | None = None,
+        battery: tuple[int, ChargeStatus] | None = None,
     ):
         super().__init__()
         self.device_address = address
@@ -33,13 +35,7 @@ class DeviceListItem(ListItem):
         prefix = "[*] " if is_default else "~ " if not is_beeline else "    "
         name_part = f"{prefix}{name}"
         if battery:
-            pct, status = battery
-            if status == "CHARGING":
-                indicator = f"\u26a1\ufe0f {pct}%"
-            elif pct > 50:
-                indicator = f"\U0001f50b {pct}%"
-            else:
-                indicator = f"\U0001faab {pct}%"
+            indicator = battery_indicator(*battery)
             # Right-align: pad between name and indicator
             gap = self.PANEL_INNER_WIDTH - len(name_part) - len(indicator)
             if gap < 1:
@@ -134,16 +130,15 @@ class DevicesPanel(Vertical):
         yield ListView(id="device-list")
         yield Static(Text(PANEL_HINTS, style="dim"), id="panel-hints")
 
+    battery: tuple[int, ChargeStatus] | None = None
+    """Battery state for the connected device, set by the app before refreshing."""
+
     def refresh_devices(
         self,
         devices,
         connected_address: str | None = None,
-        battery: tuple[int, str] | None = None,
     ) -> None:
-        """Rebuild the device list from DeviceManager.devices.
-
-        battery: (percentage, status_name) for the connected device, if known.
-        """
+        """Rebuild the device list from DeviceManager.devices."""
         list_view = self.query_one("#device-list", ListView)
         list_view.clear()
         for d in devices:
@@ -162,7 +157,7 @@ class DevicesPanel(Vertical):
                 is_beeline=d.is_beeline,
                 is_default=d.is_default,
                 css_class=css_class,
-                battery=battery if is_connected else None,
+                battery=self.battery if is_connected else None,
             )
             list_view.append(item)
 
