@@ -3,6 +3,7 @@
 - TX characteristic `C5D70002-C45D-4F12-8693-7EF838E96446`, RX `C5D70003-C45D-4F12-8693-7EF838E96446`. `co.beeline.device.c`
 - Opcode byte is `co.beeline.device.u` ordinal (`toByte()`). `co.beeline.device.u`
 - Encoding path: `i8.f.d0(p9.a)` -> `i8.f.T(byte[])` to write to TX. `i8.f`
+- `i8.f.T(byte[])` enqueues each frame into a bounded `kv.j` queue (`kv.m.a(500, kv.d.DROP_OLDEST, …)`), so the path between `T` and the `n8.f` write loop enforces a 500-entry backlog and logs “BeelineDeviceConnection: Message dropped from queue” when entries are discarded. `i8/f.java:1374-1423`
 - Send APIs: `a0.i(...)` single, `a0.m(...)` batch, `a0.l(...)` polyline batch. `co.beeline.device.a0`
 
 

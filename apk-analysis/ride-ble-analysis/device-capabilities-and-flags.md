@@ -92,6 +92,10 @@ Hidden interactions are **screen‑gated**, and the gate depends on the screen m
   - Action: calls `RideModeController.d()` → `ShowScreenV2(END_RIDE_CONFIRMATION)`.  
   `apk-analysis/decompiled/sources/e9/a.java`, `apk-analysis/decompiled/sources/ba/b.java`, `apk-analysis/decompiled/sources/co/beeline/device/l.java`
 
+### Hidden Interaction: Arrow-Navigation Short Up
+- The ride handler also shortcuts the confirmation flow when a live tracker snapshot exists (`ib.h.k()`), the model advertises `supportsEndRideButtonOnArrowNavigationScreen`, the active screen is `ARROW_NAVIGATION`, and a **short UP** press arrives. That sequence calls `RideModeController.d()` → `ShowScreenV2(END_RIDE_CONFIRMATION)` immediately, letting drivers with the supported hardware finish rides directly from navigation even when hidden interactions are device-managed.  
+  `apk-analysis/decompiled/sources/e9/a.java:388-406`
+
 ### Feature Flag: End‑Ride Button Mapping (Confirm vs Cancel)
 - If the device **does not support end‑ride notifications** and the current screen is `END_RIDE_CONFIRMATION`, the app maps short button presses using the **model‑specific** `endRideButtonBehaviour`:
   - `UP_DOWN`: short **DOWN** confirms end ride; short **UP** exits/cancels (shows distance overlay via `RideModeController.h()`).  

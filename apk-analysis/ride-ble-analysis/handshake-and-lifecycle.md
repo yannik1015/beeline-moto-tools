@@ -26,7 +26,8 @@ The app continually updates the device with its foreground/riding state:
 ### Geomagnetics (`SET_GEO_MAGNETICS`)
 - Encoder: `w9.h` → `[0x06]` + 3x `u16` values. It scales two fields by `*1000` and rounds, then appends a third unscaled/rounded field. `apk-analysis/decompiled/sources/w9/h.java`
 - Firmware gate: **`>= 1.0.0`** (`fa.c.a()`), effectively always enabled. `apk-analysis/decompiled/sources/w9/h.java`, `apk-analysis/decompiled/sources/fa/c.java`
-- Scheduling: `d9.b` maps location updates (`ab.l.j()` → `r8.t`) through the geomagnetics provider (`cb.c.a(r8.t)`) to `cb.b`, then sends `SetGeomagnetics` **every 5 minutes** (`f28691n = 5 min`). `apk-analysis/decompiled/sources/d9/b.java`
+- Scheduling: `d9.b` maps location updates (`ab.l.j()` → `r8.t`) through the geomagnetics provider (`cb.c.a(r8.t)`) to `cb.b`, then emits `SetGeomagnetics` via `t8.d.i(..., f28691n)` where `f28691n = 5 min`. `apk-analysis/decompiled/sources/d9/b.java`, `apk-analysis/decompiled/sources/t8/d.java`
+  The `t8.d.i` operator is a throttle-first reduction, so a message only fires when a new location sample is available and is capped to at most one transmission per 5-minute window; there is no independent timer that sends geomagnetic samples while the location provider is silent.
 
 ### Calibration & Time Sync (Not Found in Use)
 - The opcodes `FORCE_CALIBRATION`, `GET_CALIBRATION_OFFSET`, `SET_CALIBRATION_OFFSET`, and `GET_GYRO_CALIBRATION_STATUS` exist in `co.beeline.device.u`, but I did **not** find any call sites that send them in this decompiled set. `apk-analysis/decompiled/sources/co/beeline/device/u.java`

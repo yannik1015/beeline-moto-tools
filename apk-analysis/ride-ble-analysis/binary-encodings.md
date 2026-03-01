@@ -17,7 +17,23 @@ The navigation snapshot handler `e9.c.h(...)` uses `x9.*` builders to produce co
   - `indicator` from `x9.b` (short, see `x9/b.java`), `exit` is optional 1 byte, `roadref` optional ASCII string (<=10 chars; validated by regex). `s9/n.java`, `x9/b.java`
 
 ### Route Snapshot Batch (`x9.h`)
-`x9.h.a(ib.h, product, firmware)` returns `[SetRouteStatus, SetEndRideButton, SetDistanceToDestination, SetEta, SetTimeRemaining, SetSpeedLimit, SetRouteProgress, SetWaypointInfo]`. `apk-analysis/decompiled/sources/x9/h.java`
+`x9.h.a(ib.h, product, firmware)` emits `[SetRouteStatus, SetEndRideButton, SetDistanceToDestination, SetEta, SetTimeRemaining, SetSpeedLimit, SetRouteProgress, SetWaypointInfo]` in that order. `apk-analysis/decompiled/sources/x9/h.java`
+- **SetRouteStatus** `s9.r`:
+  - Bytes: `[0x1B][status_u8]` where `status` is the ordinal of `x9.d`. `s9.r` remaps the off-route states before encoding: `OFF_ROUTE_REROUTE_DISABLED` becomes `OFF_ROUTE_REROUTE_ENABLED` unless the firmware feature `fa.c.f33710a.h()` is enabled, while `OFF_ROUTE_REROUTE_CANCELLED` is downgraded to `OFF_ROUTE_REROUTE_ENABLED` unless the product reports `getSupportsPolylineInterface()`, so the rest of the enum values pass through untouched. `s9/r.java`, `x9/d.java`, `fa/c.java`
+- **SetEndRideButton** `s9.l`:
+  - Bytes: `[0x20][show_u8]` where `show` comes from `hVar.k()`. `s9/l.java`, `x9/h.java`
+- **SetDistanceToDestination** `s9.j`:
+  - Bytes: `[0x1E][distance_i32_BE]` plus `[elevation_i32_BE]` when `firmware.g(fa.c.f33710a.q())` is true. Distance and elevation (from `hVar.d()` and the optional `hVar.h()`) are rounded with `su.b.e` before the four-byte big-endian encoding via `t8.b.b`. `s9/j.java`, `x9/h.java`, `su/d.java`, `t8/b.java`, `fa/c.java`
+- **SetEta** `s9.m`/fallback `s9.a`:
+  - `x9.h.b` converts the ETA timestamp `hVar.b().J()` into a local `uv.q` time (`uv.c0.d` + `uv.b0`). When the resulting hour/minute values both fit in a byte, `s9.m` writes `[0x21][hour][minute]`; otherwise the safe fallback `s9.a` writes `[0x21][0][0xFF]`. `s9/m.java`, `s9/a.java`, `x9/h.java`, `uv/q.java`
+- **SetTimeRemaining** `s9.u`/fallback `s9.c`:
+  - `x9.h.f` also reads `pVar.J()` and uses `yu.c.v`/`yu.c.x` to compute `jV` (hours) and `jX % 60` (minutes). If both values are <=255, `s9.u` writes `[0x22][hours][minutes]`; otherwise the fallback `s9.c` emits `[0x22][0][0xFF]`. `s9/u.java`, `s9/c.java`, `x9/h.java`
+- **SetSpeedLimit** `s9.t`:
+  - Bytes: `[0x25][speed_i32_BE]` with `speed` coming from `o9.a.a(((p) hVar).H())` when the snapshot is a route payload or `0` for generic snapshots. The integer is produced by `round(speed * 100)` and encoded big-endian with `t8.b.b`. `s9/t.java`, `o9/a.java`, `x9/h.java`, `t8/b.java`
+- **SetRouteProgress** `s9.q`:
+  - Progress/elevation are derived from the builder’s `x9.h.c` call: route snapshots with real routes use `pVar.k()` and `pVar.z()`, while generic snapshots take the `ib.a` fallback values. The encoded payload depends on firmware flags in `fa.c.f33710a`: when `firmware.g(...q())` is true, the packet is `[0x1A][route_progress_2bytes][elevation_progress_2bytes]` with both 12-bit values `floor(value * 4095)` (rounded by `su.b.e`) and emitted via `t8.b.b`; when `firmware.g(...c())`, it is `[0x1A][byte floor(routeProgress * 100)]`; older firmware receives `[0x13][byte floor(routeProgress * 9)][0x0A]`, so the route-progress builder itself falls back to `SetWaypointInfo` to show ten pips. `s9/q.java`, `fa/c.java`, `su/d.java`, `t8/b.java`, `x9/h.java`
+- **SetWaypointInfo** `s9.w` (conditional):
+  - `x9.h.g` appends this command only when `product.supportsWaypointScreen(firmwareVersion)` or when the product uses compass pips (`getSupportsPipsInCompassMode()`) and the snapshot is an `ib.a`. When the screen is supported, `s9.w` sends `[0x13][current][total]` (bytes truncated from `hVar.c()`/`hVar.j()`); otherwise it emits `[0x13][min(current,10)][min(current,10)+min(total-current,10)]` to describe the window of visible pips. `s9/w.java`, `x9/h.java`
 
 
 # Update: Byte-Level Encodings For Tracker Batches (ea.a)

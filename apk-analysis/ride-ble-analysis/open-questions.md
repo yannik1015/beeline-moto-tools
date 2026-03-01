@@ -87,7 +87,7 @@ The device’s notification screen pipeline uses `SET_NOTIFICATION_SCREEN` (`t9.
   - If the device is on the MAP_NAVIGATION/ELEVATION_OVERVIEW screen, the app sends `CLIMB_COMPLETE` with `time=3`. `e9/f.java`, `t9/a.java`, `da/b.java`
 
 ### Settings Propagation (SET_SETTING and Related)
-The app uses a mix of `SET_SETTING` (opcode `0x07`) and a few dedicated opcodes to push device preferences. There is **no RX echo/ack** for settings; the RX enum `co.beeline.device.o` does not include any setting-change type, and the RX parser only handles firmware/hardware/UID/power/user events. `co/beeline/device/o.java`, `co/beeline/device/n.java`, `co/beeline/device/h0.java`
+The app uses a mix of `SET_SETTING` (opcode `0x07`) and a few dedicated opcodes to push device preferences. There is **no RX echo/ack** for settings; the RX enum `co.beeline.device.o` does not include any setting-change type, and the RX parser handles the firmware/hardware/UID/power events plus the `ORIENTATION_STATE_CHANGE` and `MAC_ADDRESS` opcodes (see `co/beeline/device/n.java:23-119`). The `USER_TRIGGERED_EVENT` branch also feeds the UI notification handset in `h0`. `co/beeline/device/o.java`, `co/beeline/device/n.java`, `co/beeline/device/h0.java`
 
 - **SET_SETTING encoder**: `w9.o` → `[0x07][setting_u8][value_u8]` where `setting_u8` is `co.beeline.device.settings.g` ordinal. `w9/o.java`, `co/beeline/device/settings/g.java`
 - **Distance + speed units** (propagated together from the unit preference flow):

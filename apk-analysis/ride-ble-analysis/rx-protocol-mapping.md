@@ -38,7 +38,7 @@ All user events share a common header: `[4][event_type][payload...]`.
 | 4 | END_RIDE | `l.g.c` | `[4][4]` | No payload. |
 | 9 | NOTIFICATION_SCREEN_CHANGE | `h0.e(...)` → `l.g.e` | `[4][9][screen_u8][reason_u8]` | `screen` is `da.b`, `reason` is `da.b.a`. |
 | 10 | WAYPOINT_SKIP | `h0.h(...)` → `l.g.j` | `[4][10][type_u8]` | `type` is `z.b` (`NEXT`=1, `PREVIOUS`=2). |
-| 11 | REQUEST_START_RIDE | `h0.f(...)` → `l.g.g` | `[4][11][type_u8][id_u16_BE?]` | `type`: `TRACKING`=1, `LOCATION`=2, `ROUTE`=3. Optional id if length >= 5. |
+| 11 | REQUEST_START_RIDE | `h0.f(...)` → `l.g.g` | `[4][11][type_u8][id_u16_BE?]` | `type`: `TRACKING`=1, `LOCATION`=2, `ROUTE`=3. Optional id (length >= 5) is only used for LOCATION/ROUTE requests and indexes the cached destination/route list that `co.beeline.device.f0` looks up before dispatching the ride. |
 
 ### SCREEN_CHANGE Payload Variants
 
@@ -165,7 +165,8 @@ All RX notifications are parsed in `i8.f` and routed through `R(l)` into flows o
 
 **REQUEST_START_RIDE** → flow `a0.b()` (stream of `l.g.C0280g`)
 - **Consumers:**
-  - `co.beeline.device.f0` (start‑ride coordinator) triggers ride start based on request type and optional id, with location‑settings gating.
+  - `co.beeline.device.f0` (start‑ride coordinator) triggers ride start based on request type and optional id, with location-settings gating.
+  - `f0.v` passes the event into `C`, which only uses the optional `id` when `type` is `LOCATION` or `ROUTE` (calling `E`/`F` to index the cached destination/route lists) before triggering the ride. The ID must therefore refer to a previously synced destination or route; TRACKING requests do not use it.
 
 **BACKLIGHT_CHANGE** → parsed as `l.g.a` but **not consumed**
 - `i8.f.R` has no handler for `l.g.a`, so this event is ignored.

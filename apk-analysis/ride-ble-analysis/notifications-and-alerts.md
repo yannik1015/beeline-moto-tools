@@ -21,7 +21,7 @@ This section focuses on device-facing alerts (beeps/LED) and notification screen
   `apk-analysis/decompiled/sources/x9/f.java`, `apk-analysis/decompiled/sources/e9/c.java`, `apk-analysis/decompiled/sources/ac/b.java`
 - **Speed camera alerts**: `x9.e` builds a batch of beeps + LED, triggered by `e9.c.i()` (via `onSpeedCameraNotification`).  
   - Beeps: `count=5`, `on=10`, `off=5`.  
-  - LED: `ALERT` if firmware `>= 4.3.0` (`fa.c.r()`), else `BLINK` (RGB defaults).  
+  - LED: `ALERT` if firmware `>= 4.3.0` (`fa.c.r()`), else `BLINK` with the fallback command hard-coding `red=-1`, `green=0`, `blue=0` and `playbackCount=4`, so every legacy fall-back is a red blink rather than a device-default color.  
   - Gated by `MOTO2` + `showSpeedCameras` + device settings flag (`deviceSettings.i()`); see `e9.c.g()` / `e9.c.n()`.  
   `apk-analysis/decompiled/sources/x9/e.java`, `apk-analysis/decompiled/sources/e9/c.java`, `apk-analysis/decompiled/sources/fa/c.java`, `apk-analysis/decompiled/sources/co/beeline/device/b0.java`
 
@@ -31,6 +31,10 @@ This section focuses on device-facing alerts (beeps/LED) and notification screen
   - LED: `RAINBOW` with RGB `-1/-1/-1`, `playbackCount=1`, `transition=0` (`q9.c`).  
   - Emission path: `a0.m(list)` where the list is `[q9.b, q9.c]`, driven by a 3‑second timer flow.  
   `apk-analysis/decompiled/sources/d9/c.java`, `apk-analysis/decompiled/sources/q9/b.java`, `apk-analysis/decompiled/sources/q9/c.java`
+
+### Command gating before the emitter
+- Every list emitted by `x9.f`, `x9.e`, `d9.c`, etc. eventually reaches `a0.m`, but `i8/f` converts each entry via `d0` before writing to the connection. For `p9.g`-based commands this helper calls `gVar.b(...)` and returns `null` when the product/firmware gate fails, so the bytes are silently dropped and never leave the device connection. `gVar.b` requires `f(product)` and the firmware version returned by `e(product)`/`d(product)` to pass, which lets `SetLed` enforce `product.getHasLed()` plus the LED gate in the emitters. The product object exposes `getSupportsAlerts()` and `getHasLed()` getters that callers already check, but the `i8/f` emitter is the last line of defense signing off on the final capability/firmware requirements before a beep or LED is sent.  
+  `apk-analysis/decompiled/sources/i8/f.java:1614-1630`, `apk-analysis/decompiled/sources/p9/g.java:8-32`, `apk-analysis/decompiled/sources/q9/c.java:32-59`, `apk-analysis/decompiled/sources/co/beeline/device/q.java:260-315`
 
 ### RX: Notification Screen Change + Dismissal Reasons
 - Device notifications include `NOTIFICATION_SCREEN_CHANGE` (`z.NOTIFICATION_SCREEN_CHANGE`), parsed by `h0.e(...)` into `l.g.e` with:  

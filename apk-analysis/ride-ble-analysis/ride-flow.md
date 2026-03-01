@@ -25,6 +25,7 @@
   - `m(...)`: route status, ETA, time remaining, end-ride button, progress, etc.
   - `l(...)`: arrow navigation updates.
   - `n(...)`: polyline updates and polyline batches via `a0.l(...)`.
+    - The coroutine also builds navigator overlay/resume/stop payloads and appends them to the sent batch, using `z9.d.b(...)` when `fa.c.f33710a.o()` is available or falling back to `y9.g.e(...)` so overlays ride alongside the polyline updates. `apk-analysis/decompiled/sources/e9/c.java:682-709`, `apk-analysis/decompiled/sources/z9/d.java:32-50`, `apk-analysis/decompiled/sources/y9/g.java:1-120`
 - Navigation mode stored in `e9.c.f30791n` from `c0.a(...)`. `e9/c.java`
 
 ### Tracker Stats And Moving State
@@ -37,4 +38,5 @@
 ### Button-Driven Interactions
 - Device notifications are parsed by `co.beeline.device.n` and `co.beeline.device.h0`.
 - End ride handler `e9.a` listens to button presses (`a0.q()`), shows end-ride confirmation (`ba.a.d()`), and calls `endRide` callback on specific button sequences. `e9/a.java`
-- Waypoint skip handler `e9.d` listens to button presses and calls navigator skip methods based on screen and direction. `e9/d.java`
+- The handler checks `hiddenInteractionsHandledByDevice`, `supportsEndRideButtonOnArrowNavigationScreen`, `supportsEndRideNotification`, the current navigator snapshot, and `q.getEndRideButtonBehaviour()` so the same buttons may either show the confirmation overlay, dismiss it, or immediately invoke `endRide` depending on firmware capabilities and navigator state. `apk-analysis/decompiled/sources/e9/a.java:384-433`
+- Waypoint skip handler `e9.d` listens to button presses, separates map vs. arrow screens, and invokes navigator skip/back commands so the skip path runs before the end-ride callback. `apk-analysis/decompiled/sources/e9/d.java`
