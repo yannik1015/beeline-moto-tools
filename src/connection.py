@@ -46,6 +46,26 @@ class BeelineConnection:
         """Register a callback for RX notifications."""
         self._rx_callbacks.append(callback)
 
+    async def wait_for_rx(
+        self, predicate: Callable[[bytes], bool], timeout: float = 30.0
+    ) -> bytes:
+        """Wait for an RX notification matching the predicate.
+
+        Other notifications continue to flow normally (logged, other callbacks fire).
+        Raises asyncio.TimeoutError if no match within timeout.
+        """
+        future: asyncio.Future[bytes] = asyncio.get_event_loop().create_future()
+
+        def on_match(data: bytes) -> None:
+            if not future.done() and predicate(data):
+                future.set_result(data)
+
+        self._rx_callbacks.append(on_match)
+        try:
+            return await asyncio.wait_for(future, timeout=timeout)
+        finally:
+            self._rx_callbacks.remove(on_match)
+
     def _handle_rx(self, _sender: int, data: bytearray) -> None:
         """Internal RX notification handler."""
         raw = bytes(data)
