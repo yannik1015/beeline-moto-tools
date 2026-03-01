@@ -18,6 +18,7 @@ from ..ble.connection import BeelineConnection
 from ..ble import protocol as proto
 from ..commands import COMMAND_MAP, CommandContext
 from ..devices import DeviceManager
+from .device_info_modal import DeviceInfoModal
 from .devices_panel import DevicesPanel
 from .suggester import CommandSuggester
 from .history import CommandHistory
@@ -316,6 +317,10 @@ class BeelineApp(App):
             conn = BeelineConnection(default.address, log_callback=self._connection_log)
             await conn.connect()
             self.conn = conn
+            info = await conn.fetch_device_info()
+            if info:
+                default.device_info = info
+                self.device_manager._save()
             self._refresh_device_list()
         except Exception as e:
             detail = str(e) or type(e).__name__
@@ -436,6 +441,12 @@ class BeelineApp(App):
             self.device_manager.mark_known(event.address)
             if not self.device_manager.get_default():
                 self.device_manager.toggle_default(event.address)
+            info = await conn.fetch_device_info()
+            if info:
+                entry = self.device_manager._find(event.address)
+                if entry:
+                    entry.device_info = info
+                    self.device_manager._save()
         self._refresh_device_list()
 
     async def on_devices_panel_forget_requested(self, event: DevicesPanel.ForgetRequested) -> None:
@@ -452,6 +463,17 @@ class BeelineApp(App):
             return
         self.device_manager.toggle_default(event.address)
         self._refresh_device_list()
+
+    def on_devices_panel_info_requested(self, event: DevicesPanel.InfoRequested) -> None:
+        entry = self.device_manager._find(event.address)
+        if not entry:
+            return
+        is_connected = (
+            self.conn is not None
+            and self.conn.is_connected
+            and self.conn.address == event.address
+        )
+        self.push_screen(DeviceInfoModal(entry, is_connected))
 
     # --- Command dispatch ---
 
