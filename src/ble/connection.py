@@ -2,11 +2,25 @@
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime
 
 from bleak import BleakClient
 from bleak.backends.device import BLEDevice
 
-from .protocol import TX_UUID, RX_UUID, BATTERY_UUID, SERVICE_UUID, format_command, decode_rx, get_firmware_version
+from ..devices import DeviceInfo
+from .protocol import (
+    TX_UUID, RX_UUID, BATTERY_UUID, SERVICE_UUID,
+    format_command, decode_rx, get_firmware_version,
+    get_hardware_version, get_device_id, get_mac_address,
+    parse_firmware_version, parse_hardware_version, parse_device_id, parse_mac_address,
+)
+
+# Standard GATT Device Information Service characteristic UUIDs
+MODEL_NUMBER_UUID = "00002A24-0000-1000-8000-00805F9B34FB"
+SERIAL_NUMBER_UUID = "00002A25-0000-1000-8000-00805F9B34FB"
+FIRMWARE_REVISION_UUID = "00002A26-0000-1000-8000-00805F9B34FB"
+HARDWARE_REVISION_UUID = "00002A27-0000-1000-8000-00805F9B34FB"
+MANUFACTURER_NAME_UUID = "00002A29-0000-1000-8000-00805F9B34FB"
 
 
 def _default_log(msg: str, level: str = "info") -> None:
@@ -146,6 +160,46 @@ class BeelineConnection:
         except Exception as e:
             self._log(f"Battery read failed: {e}", "error")
             return None
+
+    async def fetch_device_info(self) -> DeviceInfo | None:
+        """Query device info from custom commands and standard GATT characteristics."""
+        if not self.is_connected:
+            return None
+
+        info = DeviceInfo(last_updated=datetime.now().isoformat(timespec="seconds"))
+
+        fw_data = await self.send_and_wait(get_firmware_version())
+        if fw_data:
+            info.firmware_version = parse_firmware_version(fw_data)
+
+        hw_data = await self.send_and_wait(get_hardware_version())
+        if hw_data:
+            info.hardware_version = parse_hardware_version(hw_data)
+
+        id_data = await self.send_and_wait(get_device_id())
+        if id_data:
+            info.device_id = parse_device_id(id_data)
+
+        mac_data = await self.send_and_wait(get_mac_address())
+        if mac_data:
+            info.mac_address = parse_mac_address(mac_data)
+
+        gatt_fields = [
+            (MODEL_NUMBER_UUID, "model_number"),
+            (SERIAL_NUMBER_UUID, "serial_number"),
+            (FIRMWARE_REVISION_UUID, "firmware_revision"),
+            (HARDWARE_REVISION_UUID, "hardware_revision"),
+            (MANUFACTURER_NAME_UUID, "manufacturer_name"),
+        ]
+        for uuid, field_name in gatt_fields:
+            try:
+                data = await self._client.read_gatt_char(uuid)
+                if data:
+                    setattr(info, field_name, data.decode("utf-8").strip())
+            except Exception:
+                pass
+
+        return info
 
     async def __aenter__(self):
         await self.connect()

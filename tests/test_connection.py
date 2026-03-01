@@ -1,11 +1,13 @@
 """Tests for BeelineConnection."""
 
 import asyncio
+from unittest.mock import MagicMock
 
 import pytest
 
 from src.ble.connection import BeelineConnection
 from src.ble.protocol import decode_rx
+from src.devices import DeviceInfo
 
 
 class TestLogCallback:
@@ -103,3 +105,76 @@ class TestWaitForRx:
         with pytest.raises(asyncio.TimeoutError):
             await conn.wait_for_rx(lambda d: False, timeout=0.05)
         assert len(conn._rx_callbacks) == initial_count
+
+
+class TestFetchDeviceInfo:
+    @pytest.mark.asyncio
+    async def test_parses_custom_command_responses(self):
+        """fetch_device_info sends commands and parses RX responses."""
+        conn = BeelineConnection("fake-address")
+        conn._client = MagicMock()
+        conn._client.is_connected = True
+
+        responses = {
+            b"\x01": bytes([0x01, 0x01, 0x00, 0x00, 0x03]),  # firmware 1.0.3
+            b"\x02": bytes([0x02, 0x00, 0x7B, 0x04, 0x05]),  # hw product=123 rev=4 variant=5
+            b"\x03": bytes([0x03, 0xAA, 0xBB, 0xCC, 0xDD]),  # device id
+            b"\x18": bytes([0x0A, 0x00, 0x1A, 0x2B, 0x3C, 0x4D, 0x5E]),  # mac
+        }
+        async def mock_send_and_wait(data, timeout=2.0):
+            return responses.get(data)
+        conn.send_and_wait = mock_send_and_wait
+
+        gatt_reads = {
+            "00002A24-0000-1000-8000-00805F9B34FB": b"Moto II",
+            "00002A25-0000-1000-8000-00805F9B34FB": b"12345678",
+            "00002A26-0000-1000-8000-00805F9B34FB": b"1.0",
+            "00002A27-0000-1000-8000-00805F9B34FB": b"4",
+            "00002A29-0000-1000-8000-00805F9B34FB": b"Beeline",
+        }
+        async def mock_read_gatt_char(uuid):
+            return gatt_reads.get(uuid, b"")
+        conn._client.read_gatt_char = mock_read_gatt_char
+
+        info = await conn.fetch_device_info()
+
+        assert isinstance(info, DeviceInfo)
+        assert info.firmware_version == "1.0.3"
+        assert info.hardware_version == "product=123 rev=4 variant=5"
+        assert info.device_id == "AABBCCDD"
+        assert info.mac_address == "C0:1A:2B:3C:4D:5E"
+        assert info.model_number == "Moto II"
+        assert info.serial_number == "12345678"
+        assert info.firmware_revision == "1.0"
+        assert info.hardware_revision == "4"
+        assert info.manufacturer_name == "Beeline"
+        assert info.last_updated is not None
+
+    @pytest.mark.asyncio
+    async def test_handles_failed_reads_gracefully(self):
+        """Fields that fail to read are None."""
+        conn = BeelineConnection("fake-address")
+        conn._client = MagicMock()
+        conn._client.is_connected = True
+
+        async def mock_send_and_wait(data, timeout=2.0):
+            return None
+        conn.send_and_wait = mock_send_and_wait
+
+        async def mock_read_gatt_char(uuid):
+            raise Exception("not found")
+        conn._client.read_gatt_char = mock_read_gatt_char
+
+        info = await conn.fetch_device_info()
+
+        assert isinstance(info, DeviceInfo)
+        assert info.firmware_version is None
+        assert info.model_number is None
+        assert info.last_updated is not None
+
+    @pytest.mark.asyncio
+    async def test_not_connected_returns_none(self):
+        """Returns None if not connected."""
+        conn = BeelineConnection("fake-address")
+        result = await conn.fetch_device_info()
+        assert result is None
