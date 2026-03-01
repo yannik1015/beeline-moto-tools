@@ -781,6 +781,37 @@ def _enum_name(enum_cls: type, value: int) -> str:
         return str(value)
 
 
+def parse_firmware_version(data: bytes) -> str | None:
+    if len(data) < 5:
+        return None
+    major, minor = data[1], data[2]
+    build = struct.unpack(">H", data[3:5])[0]
+    return f"{major}.{minor}.{build}"
+
+
+def parse_hardware_version(data: bytes) -> str | None:
+    if len(data) < 4:
+        return None
+    product_id = struct.unpack(">h", data[1:3])[0]
+    revision = data[3]
+    variant = data[4] if len(data) >= 5 else 0
+    return f"product={product_id} rev={revision} variant={variant}"
+
+
+def parse_device_id(data: bytes) -> str | None:
+    if len(data) < 5:
+        return None
+    return data[1:5].hex().upper()
+
+
+def parse_mac_address(data: bytes) -> str | None:
+    if len(data) < 7:
+        return None
+    mac_bytes = bytearray(data[1:7])
+    mac_bytes[0] = mac_bytes[0] | 0xC0
+    return ":".join(f"{b:02X}" for b in mac_bytes)
+
+
 def decode_rx(data: bytes) -> str:
     """Decode an RX notification from the device."""
     if not data:

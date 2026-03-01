@@ -401,3 +401,48 @@ class TestSetNavigationScreen:
 
     def test_default_is_distance(self):
         assert proto.set_navigation_screen() == bytes([0x0D, 0x00, 0x00])
+
+
+class TestParseRxResponses:
+    def test_parse_firmware_version(self):
+        data = bytes([0x01, 0x01, 0x00, 0x00, 0x03])
+        result = proto.parse_firmware_version(data)
+        assert result == "1.0.3"
+
+    def test_parse_firmware_version_large_build(self):
+        data = bytes([0x01, 0x03, 0x04, 0x01, 0x00])
+        result = proto.parse_firmware_version(data)
+        assert result == "3.4.256"
+
+    def test_parse_firmware_version_short_data(self):
+        assert proto.parse_firmware_version(bytes([0x01, 0x02])) is None
+
+    def test_parse_hardware_version(self):
+        data = bytes([0x02, 0x00, 0x7B, 0x04, 0x05])
+        result = proto.parse_hardware_version(data)
+        assert result == "product=123 rev=4 variant=5"
+
+    def test_parse_hardware_version_no_variant(self):
+        data = bytes([0x02, 0x00, 0x7B, 0x04])
+        result = proto.parse_hardware_version(data)
+        assert result == "product=123 rev=4 variant=0"
+
+    def test_parse_hardware_version_short_data(self):
+        assert proto.parse_hardware_version(bytes([0x02, 0x00])) is None
+
+    def test_parse_device_id(self):
+        data = bytes([0x03, 0xAA, 0xBB, 0xCC, 0xDD])
+        result = proto.parse_device_id(data)
+        assert result == "AABBCCDD"
+
+    def test_parse_device_id_short_data(self):
+        assert proto.parse_device_id(bytes([0x03, 0xAA])) is None
+
+    def test_parse_mac_address(self):
+        data = bytes([0x0A, 0x00, 0x1A, 0x2B, 0x3C, 0x4D, 0x5E])
+        result = proto.parse_mac_address(data)
+        # First byte gets top 2 bits set: 0x00 | 0xC0 = 0xC0
+        assert result == "C0:1A:2B:3C:4D:5E"
+
+    def test_parse_mac_address_short_data(self):
+        assert proto.parse_mac_address(bytes([0x0A, 0x00])) is None
