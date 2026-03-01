@@ -10,7 +10,7 @@ from textual.widgets import ListView, ListItem, Static
 PANEL_HINTS = """\
 [s] scan  [S] scan all
 [c] (dis)connect  [f] forget
-[d] set default"""
+[d] set default  [i] info"""
 
 
 class DeviceListItem(ListItem):
@@ -76,6 +76,7 @@ class DevicesPanel(Vertical):
         Binding("c", "device_connect", "Connect", show=False),
         Binding("f", "device_forget", "Forget", show=False),
         Binding("d", "device_default", "Default", show=False),
+        Binding("i", "device_info", "Info", show=False),
     ]
 
     class ScanRequested(Message):
@@ -94,6 +95,11 @@ class DevicesPanel(Vertical):
             self.address = address
 
     class DefaultRequested(Message):
+        def __init__(self, address: str):
+            super().__init__()
+            self.address = address
+
+    class InfoRequested(Message):
         def __init__(self, address: str):
             super().__init__()
             self.address = address
@@ -154,3 +160,7 @@ class DevicesPanel(Vertical):
     def action_device_default(self) -> None:
         if addr := self._selected_address():
             self.post_message(self.DefaultRequested(address=addr))
+
+    def action_device_info(self) -> None:
+        if addr := self._selected_address():
+            self.post_message(self.InfoRequested(address=addr))
