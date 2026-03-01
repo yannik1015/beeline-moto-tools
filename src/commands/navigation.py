@@ -1,0 +1,179 @@
+"""Navigation commands."""
+
+from __future__ import annotations
+
+import textwrap
+
+from .. import protocol as proto
+from . import Command, CommandContext
+from .parsers import (
+    parse_junction,
+    parse_loop_screen,
+    parse_nav_overlay,
+    parse_notification,
+    parse_route_status,
+    parse_screen,
+    parse_screen_loop,
+)
+
+
+def _enum_names(enum_cls: type) -> list[str]:
+    return sorted(m.name.lower() for m in enum_cls)
+
+
+async def cmd_bearing(ctx: CommandContext, args: list[str]) -> None:
+    await ctx.conn.send(proto.set_bearing(float(args[0])))
+
+
+async def cmd_gps_bearing(ctx: CommandContext, args: list[str]) -> None:
+    await ctx.conn.send(proto.set_gps_bearing(float(args[0])))
+
+
+async def cmd_anticipation(ctx: CommandContext, args: list[str]) -> None:
+    await ctx.conn.send(proto.set_anticipation_bearing(float(args[0])))
+
+
+async def cmd_distance(ctx: CommandContext, args: list[str]) -> None:
+    await ctx.conn.send(proto.set_distance(float(args[0])))
+
+
+async def cmd_speed(ctx: CommandContext, args: list[str]) -> None:
+    await ctx.conn.send(proto.set_speed(float(args[0])))
+
+
+async def cmd_speed_limit(ctx: CommandContext, args: list[str]) -> None:
+    await ctx.conn.send(proto.set_speed_limit(float(args[0])))
+
+
+async def cmd_screen(ctx: CommandContext, args: list[str]) -> None:
+    if not args:
+        ctx.log_info("Usage: screen <name|id>")
+        opts = ", ".join(s.name.lower() for s in proto.Screen)
+        for line in textwrap.wrap(f"  Options: {opts}", width=72, subsequent_indent="    "):
+            ctx.log_info(line)
+        return
+    screen = parse_screen(args[0])
+    await ctx.conn.send(proto.set_screen(screen))
+
+
+async def cmd_screen_v3(ctx: CommandContext, args: list[str]) -> None:
+    if len(args) < 2:
+        ctx.log_info("Usage: screen_v3 <loop> <screen>")
+        loops = ", ".join(s.name.lower() for s in proto.ScreenLoop)
+        screens = ", ".join(s.name.lower() for s in proto.LoopScreen)
+        ctx.log_info(f"  Loops: {loops}")
+        ctx.log_info(f"  Screens: {screens}")
+        return
+    loop = parse_screen_loop(args[0])
+    scr = parse_loop_screen(args[1])
+    await ctx.conn.send(proto.set_screen_v3(loop, scr))
+
+
+async def cmd_nav_overlay(ctx: CommandContext, args: list[str]) -> None:
+    if not args:
+        ctx.log_info("Usage: nav_overlay <type> [duration_10ms]")
+        opts = ", ".join(s.name.lower() for s in proto.NavOverlay)
+        ctx.log_info(f"  Options: {opts}")
+        return
+    overlay = parse_nav_overlay(args[0])
+    dur = int(args[1]) if len(args) > 1 else 0
+    await ctx.conn.send(proto.set_navigation_overlay(overlay, dur))
+
+
+async def cmd_junction(ctx: CommandContext, args: list[str]) -> None:
+    if not args:
+        ctx.log_info("Usage: junction <type> [exit_number] [road_ref]")
+        ctx.log_info(
+            "  Common types: turn_left, turn_right, straight, roundabout_clockwise"
+        )
+        return
+    junc = parse_junction(args[0])
+    exit_num = int(args[1]) if len(args) > 1 else 0
+    road = args[2] if len(args) > 2 else ""
+    await ctx.conn.send(proto.set_junction_indicator(junc, exit_num, road))
+
+
+async def cmd_route_status(ctx: CommandContext, args: list[str]) -> None:
+    if not args:
+        ctx.log_info("Usage: route_status <status>")
+        opts = ", ".join(s.name.lower() for s in proto.RouteStatus)
+        for line in textwrap.wrap(f"  Options: {opts}", width=72, subsequent_indent="    "):
+            ctx.log_info(line)
+        return
+    status = parse_route_status(args[0])
+    await ctx.conn.send(proto.set_route_status(status))
+
+
+async def cmd_route_progress(ctx: CommandContext, args: list[str]) -> None:
+    await ctx.conn.send(proto.set_route_progress(float(args[0]) / 100.0))
+
+
+async def cmd_distance_to_dest(ctx: CommandContext, args: list[str]) -> None:
+    await ctx.conn.send(proto.set_distance_to_destination(float(args[0])))
+
+
+async def cmd_waypoint(ctx: CommandContext, args: list[str]) -> None:
+    await ctx.conn.send(proto.set_waypoint_info(int(args[0]), int(args[1])))
+
+
+async def cmd_eta(ctx: CommandContext, args: list[str]) -> None:
+    if args[0].lower() == "clear":
+        await ctx.conn.send(proto.clear_eta())
+    else:
+        h, m = args[0].split(":")
+        await ctx.conn.send(proto.set_eta(int(h), int(m)))
+
+
+async def cmd_time_remaining(ctx: CommandContext, args: list[str]) -> None:
+    h, m = args[0].split(":")
+    await ctx.conn.send(proto.set_time_remaining(int(h), int(m)))
+
+
+async def cmd_notification(ctx: CommandContext, args: list[str]) -> None:
+    if not args:
+        ctx.log_info("Usage: notification <type> [duration_secs]")
+        opts = ", ".join(s.name.lower() for s in proto.NotificationType)
+        ctx.log_info(f"  Options: {opts}")
+        return
+    notif = parse_notification(args[0])
+    dur = float(args[1]) if len(args) > 1 else 3.0
+    await ctx.conn.send(proto.set_notification_screen(notif, dur))
+
+
+COMMANDS: list[Command] = [
+    Command(name="bearing", usage="bearing <degrees>", handler=cmd_bearing, min_args=1),
+    Command(name="gps_bearing", usage="gps_bearing <degrees>", handler=cmd_gps_bearing, min_args=1),
+    Command(name="anticipation", usage="anticipation <degrees>", handler=cmd_anticipation, min_args=1),
+    Command(name="distance", usage="distance <meters>", handler=cmd_distance, min_args=1),
+    Command(name="speed", usage="speed <value>", handler=cmd_speed, min_args=1),
+    Command(name="speed_limit", usage="speed_limit <value>", handler=cmd_speed_limit, min_args=1),
+    Command(
+        name="screen", usage="screen <name|id>", handler=cmd_screen,
+        arg_completions={0: _enum_names(proto.Screen)},
+    ),
+    Command(
+        name="screen_v3", usage="screen_v3 <loop> <screen>", handler=cmd_screen_v3,
+        arg_completions={0: _enum_names(proto.ScreenLoop), 1: _enum_names(proto.LoopScreen)},
+    ),
+    Command(
+        name="nav_overlay", usage="nav_overlay <type> [dur]", handler=cmd_nav_overlay,
+        arg_completions={0: _enum_names(proto.NavOverlay)},
+    ),
+    Command(
+        name="junction", usage="junction <type> [exit] [road]", handler=cmd_junction,
+        arg_completions={0: _enum_names(proto.Junction)},
+    ),
+    Command(
+        name="route_status", usage="route_status <status>", handler=cmd_route_status,
+        arg_completions={0: _enum_names(proto.RouteStatus)},
+    ),
+    Command(name="route_progress", usage="route_progress <0-100>", handler=cmd_route_progress, min_args=1),
+    Command(name="distance_to_dest", usage="distance_to_dest <meters>", handler=cmd_distance_to_dest, min_args=1),
+    Command(name="waypoint", usage="waypoint <current> <total>", handler=cmd_waypoint, min_args=2),
+    Command(name="eta", usage="eta <HH:MM>", handler=cmd_eta, min_args=1),
+    Command(name="time_remaining", usage="time_remaining <HH:MM>", handler=cmd_time_remaining, min_args=1),
+    Command(
+        name="notification", usage="notification <type> [dur]", handler=cmd_notification,
+        arg_completions={0: _enum_names(proto.NotificationType)},
+    ),
+]
