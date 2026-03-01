@@ -448,7 +448,10 @@ class BeelineApp(App):
                 self.device_manager.toggle_default(event.address)
         self._refresh_device_list()
 
-    def on_devices_panel_forget_requested(self, event: DevicesPanel.ForgetRequested) -> None:
+    async def on_devices_panel_forget_requested(self, event: DevicesPanel.ForgetRequested) -> None:
+        if self.conn and self.conn.is_connected and self.conn.address == event.address:
+            await self.conn.disconnect()
+            self.conn = None
         self.device_manager.forget(event.address)
         self.log_info(f"Forgot device {event.address}")
         self._refresh_device_list()
