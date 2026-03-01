@@ -20,10 +20,12 @@ from ..commands import COMMAND_MAP, CommandContext
 from ..devices import DeviceManager
 from ..types import (
     ChargeStatus,
+    LoopScreen,
     MovingState,
     PhoneAppStatus,
     RxNotification,
     Screen,
+    ScreenLoop,
     UserEvent,
     battery_indicator,
 )
@@ -67,13 +69,13 @@ Protobuf:
   destinations <n1> [n2]...  Send multiple destinations
 
 Ride:
-  start_ride [arrow|map]     Start ride (default: arrow)
+  start_ride [arrow|map] [align]  Start ride (default: arrow)
   end_ride                   End ride
   app_status <fg|bg>         Set phone app status
   moving_state <state>       Set moving state
   end_ride_button <on|off>   Show/hide end ride button
   ride_stats <dist> [elev] [spd] [time]  Set ride statistics
-  s_start_ride [arrow|map]   Start ride sequence (default: arrow)
+  s_start_ride [arrow|map] [align]  Start ride sequence (default: arrow)
   s_end_ride                 End ride with device confirmation
 
 Misc:
@@ -201,6 +203,8 @@ class BeelineApp(App):
         self.device_manager = DeviceManager()
         self._sequence_worker: Worker | None = None
         self._battery_timer = None
+        self._tracker_snapshot_seen = False
+        self._last_nav_loop: ScreenLoop | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -399,17 +403,260 @@ class BeelineApp(App):
         else:
             self.log_info("No sequence running.")
 
+    def _note_tracker_snapshot_seen(self, source: str) -> None:
+        if not self._tracker_snapshot_seen:
+            self._tracker_snapshot_seen = True
+            self.log_info(f"Tracker snapshot observed via {source}.")
+
+    def _reset_tracker_snapshot(self) -> None:
+        self._tracker_snapshot_seen = False
+
+    def _set_last_nav_loop(self, loop: ScreenLoop | None) -> None:
+        self._last_nav_loop = loop
+
+    def _screen_change_matches(self, data: bytes, screen: Screen | None) -> bool:
+        if len(data) < 2:
+            return False
+        if data[0] != RxNotification.USER_TRIGGERED_EVENT or data[1] != UserEvent.SCREEN_CHANGE:
+            return False
+        if screen is None:
+            return True
+        loop_map = {
+            Screen.NAVIGATION: LoopScreen.ARROW_NAVIGATION,
+            Screen.NAVIGATION_MAP: LoopScreen.MAP_NAVIGATION,
+            Screen.NAVIGATION_ALIGNMENT: LoopScreen.ORIENTATION_ALIGNMENT,
+            Screen.END_RIDE_CONFIRMATION: LoopScreen.CONFIRM_END_RIDE,
+            Screen.RIDE_SUMMARY: LoopScreen.RIDE_SUMMARY,
+        }
+        if len(data) >= 4:
+            expected = loop_map.get(screen)
+            if expected is None:
+                return True
+            return data[3] == expected
+        if len(data) >= 3:
+            return data[2] == screen
+        return True
+
+    def _is_arrow_nav_short_up(self, data: bytes) -> bool:
+        if len(data) < 2:
+            return False
+        if data[0] != RxNotification.USER_TRIGGERED_EVENT:
+            return False
+        if data[1] != UserEvent.BUTTON_PRESS_SHORT:
+            return False
+        if len(data) >= 5:
+            return data[2] == ScreenLoop.ARROW_NAVIGATION and data[3] == LoopScreen.ARROW_NAVIGATION
+        if len(data) >= 4:
+            return data[2] == Screen.NAVIGATION and data[3] == Screen.NAVIGATION
+        return False
+
+    async def _wait_for_screen_change(self, screen: Screen | None, timeout: float = 2.0) -> None:
+        """Best-effort display-ready gate based on SCREEN_CHANGE notifications."""
+        if not self.conn:
+            return
+        try:
+            await self.conn.wait_for_rx(
+                lambda d: self._screen_change_matches(d, screen),
+                timeout=timeout,
+            )
+        except asyncio.TimeoutError:
+            if screen is None:
+                self.log_info("No screen-change event observed (continuing).")
+            else:
+                self.log_info(f"No screen-change event for {screen.name} (continuing).")
+
+    def _get_firmware_major_minor(self) -> tuple[int, int] | None:
+        """Return (major, minor) from cached device info, if available."""
+        if not self.conn:
+            return None
+        entry = self.device_manager._find(self.conn.address)
+        if not entry or not entry.device_info or not entry.device_info.firmware_version:
+            return None
+        parts = entry.device_info.firmware_version.split(".")
+        if len(parts) < 2:
+            return None
+        try:
+            return int(parts[0]), int(parts[1])
+        except ValueError:
+            return None
+
+    def _get_device_product_id(self) -> int | None:
+        """Parse product id from cached hardware version if available."""
+        if not self.conn:
+            return None
+        entry = self.device_manager._find(self.conn.address)
+        if not entry or not entry.device_info or not entry.device_info.hardware_version:
+            return None
+        for part in entry.device_info.hardware_version.split():
+            if part.startswith("product="):
+                try:
+                    return int(part.split("=", 1)[1])
+                except ValueError:
+                    return None
+        return None
+
+    def _get_device_capabilities(self, log_missing: bool = False) -> dict[str, bool | str] | None:
+        """Return a minimal capability snapshot based on model+firmware."""
+        fw = self._get_firmware_major_minor()
+        product_id = self._get_device_product_id()
+        if fw is None or product_id is None:
+            if log_missing:
+                self.log_info("Capabilities unavailable (device info missing).")
+            return None
+        major, minor = fw
+        fw_ge_3_0 = (major, minor) >= (3, 0)
+        model_caps = {
+            # VELO, MOTO, MOTO_METAL, MOTO_TRIUMPH, MOTO_LOUIS
+            1: {
+                "model_group": "legacy",
+                "supports_onboarding": False,
+                "supports_moving_state": False,
+                "supports_polyline_interface": False,
+                "supports_end_ride_button_on_arrow_navigation_screen": True,
+                "modern": False,
+            },
+            2: {
+                "model_group": "legacy",
+                "supports_onboarding": False,
+                "supports_moving_state": False,
+                "supports_polyline_interface": False,
+                "supports_end_ride_button_on_arrow_navigation_screen": True,
+                "modern": False,
+            },
+            3: {
+                "model_group": "legacy",
+                "supports_onboarding": False,
+                "supports_moving_state": False,
+                "supports_polyline_interface": False,
+                "supports_end_ride_button_on_arrow_navigation_screen": True,
+                "modern": False,
+            },
+            5: {
+                "model_group": "legacy",
+                "supports_onboarding": False,
+                "supports_moving_state": False,
+                "supports_polyline_interface": False,
+                "supports_end_ride_button_on_arrow_navigation_screen": True,
+                "modern": False,
+            },
+            8: {
+                "model_group": "legacy",
+                "supports_onboarding": False,
+                "supports_moving_state": False,
+                "supports_polyline_interface": False,
+                "supports_end_ride_button_on_arrow_navigation_screen": True,
+                "modern": False,
+            },
+            # VELO2, MOTO2, BOSCH
+            6: {
+                "model_group": "modern",
+                "supports_onboarding": True,
+                "supports_moving_state": True,
+                "supports_polyline_interface": True,
+                "supports_end_ride_button_on_arrow_navigation_screen": False,
+                "modern": True,
+            },
+            9: {
+                "model_group": "modern",
+                "supports_onboarding": True,
+                "supports_moving_state": True,
+                "supports_polyline_interface": True,
+                "supports_end_ride_button_on_arrow_navigation_screen": False,
+                "modern": True,
+            },
+            100: {
+                "model_group": "modern",
+                "supports_onboarding": True,
+                "supports_moving_state": True,
+                "supports_polyline_interface": True,
+                "supports_end_ride_button_on_arrow_navigation_screen": False,
+                "modern": True,
+            },
+        }
+        caps = model_caps.get(product_id)
+        if not caps:
+            return None
+        model_group = caps["model_group"]
+        supports_onboarding = caps["supports_onboarding"]
+        supports_moving_state = caps["supports_moving_state"]
+        supports_polyline_interface = caps["supports_polyline_interface"]
+        supports_end_ride_button_on_arrow_navigation_screen = caps[
+            "supports_end_ride_button_on_arrow_navigation_screen"
+        ]
+        hidden_interactions_handled_by_device = caps["modern"] and fw_ge_3_0
+        supports_end_ride_notification = True if caps["modern"] else fw_ge_3_0
+        return {
+            "model_group": model_group,
+            "hidden_interactions_handled_by_device": hidden_interactions_handled_by_device,
+            "supports_end_ride_notification": supports_end_ride_notification,
+            "supports_onboarding": supports_onboarding,
+            "supports_moving_state": supports_moving_state,
+            "supports_polyline_interface": supports_polyline_interface,
+            "supports_end_ride_button_on_arrow_navigation_screen": (
+                supports_end_ride_button_on_arrow_navigation_screen
+            ),
+        }
+
+    async def _apply_firmware_delay_if_needed(self) -> None:
+        """Apply the ride-start firmware delay gate for 4.2.x devices."""
+        version = self._get_firmware_major_minor()
+        if version == (4, 2):
+            self.log_info("Applying 500ms firmware delay for 4.2.x.")
+            await asyncio.sleep(0.5)
+
     @work(thread=False)
-    async def _run_start_ride_sequence(self, screen: Screen) -> None:
+    async def _run_start_ride_sequence(self, screen: Screen, align: bool = False) -> None:
         """Full start-ride sequence."""
         conn = self.conn
         self._sequence_name = "start_ride"
         try:
+            self._reset_tracker_snapshot()
+            caps = self._get_device_capabilities(log_missing=True)
+            if caps:
+                self.log_info(
+                    "Capabilities: "
+                    f"model_group={caps['model_group']} "
+                    f"hidden_interactions_device={caps['hidden_interactions_handled_by_device']} "
+                    f"end_ride_notification={caps['supports_end_ride_notification']} "
+                    f"supports_onboarding={caps['supports_onboarding']} "
+                    f"supports_moving_state={caps['supports_moving_state']} "
+                    f"supports_polyline_interface={caps['supports_polyline_interface']} "
+                    f"supports_end_ride_button_on_arrow_navigation_screen="
+                    f"{caps['supports_end_ride_button_on_arrow_navigation_screen']}"
+                )
             await conn.send(proto.set_phone_app_status(PhoneAppStatus.FOREGROUND_OR_RIDING))
-            await conn.send(proto.set_screen(screen))
-            await asyncio.sleep(0.5)
+            align_effective = align
+            if align and caps and not caps["supports_onboarding"]:
+                align_effective = False
+                self.log_info("Alignment overlay not supported on this model; skipping.")
+            if align_effective:
+                if caps and caps["supports_polyline_interface"]:
+                    await conn.send(
+                        proto.set_screen_v3(ScreenLoop.ARROW_NAVIGATION, LoopScreen.ORIENTATION_ALIGNMENT)
+                    )
+                else:
+                    await conn.send(proto.set_screen(Screen.NAVIGATION_ALIGNMENT))
+                await self._wait_for_screen_change(Screen.NAVIGATION_ALIGNMENT)
+            if caps and caps["supports_polyline_interface"]:
+                if screen == Screen.NAVIGATION_MAP:
+                    loop = ScreenLoop.MAP_NAVIGATION
+                    scr = LoopScreen.MAP_NAVIGATION
+                else:
+                    loop = ScreenLoop.ARROW_NAVIGATION
+                    scr = LoopScreen.ARROW_NAVIGATION
+                self._set_last_nav_loop(loop)
+                await conn.send(proto.set_screen_v3(loop, scr))
+                await self._wait_for_screen_change(None)
+            else:
+                await conn.send(proto.set_screen(screen))
+                await self._wait_for_screen_change(screen)
+                self._set_last_nav_loop(None)
+            await self._apply_firmware_delay_if_needed()
             await conn.send(proto.set_ride_status(int(time.time())))
-            await conn.send(proto.set_moving_state(MovingState.MOVING))
+            if caps is None or caps["supports_moving_state"]:
+                await conn.send(proto.set_moving_state(MovingState.MOVING))
+            else:
+                self.log_info("Moving state not supported on this model; skipping.")
             self.log_info("Ride started.")
         except asyncio.CancelledError:
             self.log_info("Sequence cancelled.")
@@ -425,14 +672,66 @@ class BeelineApp(App):
         conn = self.conn
         self._sequence_name = "end_ride"
         try:
+            caps = self._get_device_capabilities(log_missing=True)
+            if caps:
+                self.log_info(
+                    "Capabilities: "
+                    f"model_group={caps['model_group']} "
+                    f"hidden_interactions_device={caps['hidden_interactions_handled_by_device']} "
+                    f"end_ride_notification={caps['supports_end_ride_notification']}"
+                )
+            if caps and not caps["supports_end_ride_notification"]:
+                self.log_info("End-ride notifications unsupported; ending ride immediately.")
+                await conn.send(proto.end_ride_status())
+                await conn.send(proto.set_screen(Screen.RIDE_SUMMARY))
+                await conn.send(proto.set_phone_app_status(PhoneAppStatus.BACKGROUND))
+                await conn.send(proto.set_end_ride_button(False))
+                self.log_info("Ride ended.")
+                return
+            allow_arrow_short_up = bool(
+                caps
+                and caps["supports_end_ride_button_on_arrow_navigation_screen"]
+                and self._tracker_snapshot_seen
+            )
+            if allow_arrow_short_up:
+                self.log_info(
+                    "End-ride shortcut enabled (arrow navigation short-UP with tracker snapshot)."
+                )
+            elif caps and caps["supports_end_ride_button_on_arrow_navigation_screen"]:
+                self.log_info(
+                    "End-ride shortcut disabled (no tracker snapshot observed)."
+                )
             await conn.send(proto.set_end_ride_button(True))
-            await conn.send(proto.set_screen(Screen.END_RIDE_CONFIRMATION))
+            if caps and caps["supports_polyline_interface"]:
+                await conn.send(proto.set_screen_v3(ScreenLoop.NONE, LoopScreen.CONFIRM_END_RIDE))
+                await self._wait_for_screen_change(None)
+            else:
+                await conn.send(proto.set_screen(Screen.END_RIDE_CONFIRMATION))
+                await self._wait_for_screen_change(Screen.END_RIDE_CONFIRMATION)
             self.log_info("Waiting for button press on device...")
 
-            await conn.wait_for_rx(
-                lambda d: len(d) >= 2 and d[0] == RxNotification.USER_TRIGGERED_EVENT and d[1] == UserEvent.END_RIDE,
-                timeout=30.0,
-            )
+            reason = {"value": "unknown"}
+
+            def _confirm_predicate(d: bytes) -> bool:
+                if len(d) >= 2 and d[0] == RxNotification.USER_TRIGGERED_EVENT and d[1] == UserEvent.END_RIDE:
+                    reason["value"] = "end_ride_event"
+                    return True
+                if allow_arrow_short_up and self._is_arrow_nav_short_up(d):
+                    reason["value"] = "arrow_short_up"
+                    return True
+                if self._screen_change_matches(d, Screen.END_RIDE_CONFIRMATION):
+                    return False
+                if len(d) >= 2 and d[0] == RxNotification.USER_TRIGGERED_EVENT and d[1] == UserEvent.SCREEN_CHANGE:
+                    reason["value"] = "cancelled"
+                    return True
+                return False
+
+            await conn.wait_for_rx(_confirm_predicate, timeout=30.0)
+            if reason["value"] == "cancelled":
+                self.log_info("End-ride cancelled by user.")
+                await conn.send(proto.set_end_ride_button(False))
+                return
+            self.log_info(f"End-ride confirmed via {reason['value']}.")
 
             self.log_info("Device confirmed — ending ride.")
             await conn.send(proto.end_ride_status())
@@ -440,6 +739,7 @@ class BeelineApp(App):
             await conn.send(proto.set_phone_app_status(PhoneAppStatus.BACKGROUND))
             await conn.send(proto.set_end_ride_button(False))
             self.log_info("Ride ended.")
+            self._reset_tracker_snapshot()
         except asyncio.TimeoutError:
             self.log_error("Timed out waiting for device confirmation.")
             try:
@@ -586,6 +886,8 @@ class BeelineApp(App):
                     log_error=self.log_error,
                 )
                 await cmd_obj.handler(ctx, args)
+                if cmd_obj.name == "ride_stats":
+                    self._note_tracker_snapshot_seen("ride_stats command")
             else:
                 await self._handle_special(cmd_obj.name, args)
 
@@ -612,7 +914,18 @@ class BeelineApp(App):
                     self.log_info(f"  [{i}] {proto.decode_rx(msg)}")
 
         elif cmd in ("start_ride", "s_start_ride"):
-            mode = args[0].lower() if args else "arrow"
+            mode = "arrow"
+            align = False
+            for arg in args:
+                arg_l = arg.lower()
+                if arg_l in ("arrow", "map"):
+                    mode = arg_l
+                elif arg_l in ("align", "alignment"):
+                    align = True
+            caps = self._get_device_capabilities() if self.conn else None
+            if mode == "map" and caps and not caps["supports_polyline_interface"]:
+                self.log_info("Map navigation not supported on this model; using arrow mode.")
+                mode = "arrow"
             if mode == "map":
                 screen = Screen.NAVIGATION_MAP
             elif mode == "arrow":
@@ -620,7 +933,7 @@ class BeelineApp(App):
             else:
                 self.log_error("Unknown mode. Use 'arrow' or 'map'.")
                 return
-            self._sequence_worker = self._run_start_ride_sequence(screen)
+            self._sequence_worker = self._run_start_ride_sequence(screen, align=align)
 
         elif cmd == "s_end_ride":
             self._sequence_worker = self._run_end_ride_sequence()
