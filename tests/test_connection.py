@@ -121,7 +121,7 @@ class TestFetchDeviceInfo:
             b"\x03": bytes([0x03, 0xAA, 0xBB, 0xCC, 0xDD]),  # device id
             b"\x18": bytes([0x0A, 0x00, 0x1A, 0x2B, 0x3C, 0x4D, 0x5E]),  # mac
         }
-        async def mock_send_and_wait(data, timeout=2.0):
+        async def mock_send_and_wait(data, timeout=2.0, predicate=None):
             return responses.get(data)
         conn.send_and_wait = mock_send_and_wait
 
@@ -141,7 +141,7 @@ class TestFetchDeviceInfo:
         conn._client = MagicMock()
         conn._client.is_connected = True
 
-        async def mock_send_and_wait(data, timeout=2.0):
+        async def mock_send_and_wait(data, timeout=2.0, predicate=None):
             return None
         conn.send_and_wait = mock_send_and_wait
 

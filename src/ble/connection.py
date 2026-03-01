@@ -11,7 +11,7 @@ from ..devices import DeviceInfo
 from ..types import ChargeStatus
 from .protocol import (
     TX_UUID, RX_UUID, BATTERY_UUID, SERVICE_UUID,
-    format_command, decode_rx, get_firmware_version,
+    Command, format_command, decode_rx, get_firmware_version,
     get_hardware_version, get_device_id, get_mac_address, get_charge_status,
     parse_firmware_version, parse_hardware_version, parse_device_id, parse_mac_address,
     parse_charge_status,
@@ -81,9 +81,17 @@ class BeelineConnection:
         """Internal RX notification handler."""
         raw = bytes(data)
         self._rx_log.append(raw)
+        if len(raw) >= 1 and raw[0] == RxNotification.POWER_STATUS:
+            result = parse_charge_status(raw)
+            if result:
+                self.charge_status = result
         self._log(decode_rx(raw), "rx")
-        for cb in self._rx_callbacks:
-            cb(raw)
+        for cb in list(self._rx_callbacks):
+            try:
+                cb(raw)
+            except Exception as e:
+                detail = str(e) or type(e).__name__
+                self._log(f"RX callback failed: {detail}", "error")
 
     async def connect(self, timeout: float = 10.0) -> None:
         """Connect to the device and subscribe to RX notifications."""
@@ -152,7 +160,11 @@ class BeelineConnection:
             await self.send(data)
             return await asyncio.wait_for(response, timeout=timeout)
         except asyncio.TimeoutError:
-            self._log("(no response within timeout)", "error")
+            try:
+                cmd_name = Command(data[0]).name
+            except (ValueError, IndexError):
+                cmd_name = f"0x{data[0]:02X}" if data else "empty"
+            self._log(f"(no response within timeout for {cmd_name})", "error")
             return None
         finally:
             self._rx_callbacks.remove(on_response)
