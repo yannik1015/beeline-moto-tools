@@ -17,7 +17,7 @@ class DeviceInfoModal(ModalScreen):
         align: center middle;
     }
     DeviceInfoModal #info-container {
-        width: 40;
+        width: 60;
         height: auto;
         max-height: 80%;
         border: tall $surface-lighten-2;
