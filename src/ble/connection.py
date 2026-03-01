@@ -16,6 +16,7 @@ from .protocol import (
     parse_firmware_version, parse_hardware_version, parse_device_id, parse_mac_address,
     parse_charge_status,
 )
+from ..types import RxNotification
 
 
 def _default_log(msg: str, level: str = "info") -> None:
@@ -103,7 +104,10 @@ class BeelineConnection:
         self._log(f"Subscribed to RX notifications ({RX_UUID})", "info")
 
         # Query firmware version to wake the device
-        await self.send_and_wait(get_firmware_version())
+        await self.send_and_wait(
+            get_firmware_version(),
+            predicate=lambda d: len(d) >= 1 and d[0] == RxNotification.FIRMWARE_VERSION,
+        )
 
     async def disconnect(self) -> None:
         """Disconnect from the device."""
@@ -125,14 +129,21 @@ class BeelineConnection:
         for packet in packets:
             await self.send(packet)
 
-    async def send_and_wait(self, data: bytes, timeout: float = 2.0) -> bytes | None:
-        """Send a command and wait for the first RX response."""
+    async def send_and_wait(
+        self,
+        data: bytes,
+        timeout: float = 2.0,
+        predicate: Callable[[bytes], bool] | None = None,
+    ) -> bytes | None:
+        """Send a command and wait for the first RX response that matches predicate."""
         if not self.is_connected:
             raise RuntimeError("Not connected")
 
         response: asyncio.Future[bytes] = asyncio.get_event_loop().create_future()
 
         def on_response(rx_data: bytes) -> None:
+            if predicate is not None and not predicate(rx_data):
+                return
             if not response.done():
                 response.set_result(rx_data)
 
@@ -161,7 +172,10 @@ class BeelineConnection:
         """Query charge status, store it, and return (percentage, ChargeStatus) or None."""
         if not self.is_connected:
             return None
-        data = await self.send_and_wait(get_charge_status())
+        data = await self.send_and_wait(
+            get_charge_status(),
+            predicate=lambda d: len(d) >= 1 and d[0] == RxNotification.POWER_STATUS,
+        )
         if data:
             result = parse_charge_status(data)
             if result:
@@ -176,19 +190,31 @@ class BeelineConnection:
 
         info = DeviceInfo(last_updated=datetime.now().isoformat(timespec="seconds"))
 
-        fw_data = await self.send_and_wait(get_firmware_version())
+        fw_data = await self.send_and_wait(
+            get_firmware_version(),
+            predicate=lambda d: len(d) >= 1 and d[0] == RxNotification.FIRMWARE_VERSION,
+        )
         if fw_data:
             info.firmware_version = parse_firmware_version(fw_data)
 
-        hw_data = await self.send_and_wait(get_hardware_version())
+        hw_data = await self.send_and_wait(
+            get_hardware_version(),
+            predicate=lambda d: len(d) >= 1 and d[0] == RxNotification.HARDWARE_VERSION,
+        )
         if hw_data:
             info.hardware_version = parse_hardware_version(hw_data)
 
-        id_data = await self.send_and_wait(get_device_id())
+        id_data = await self.send_and_wait(
+            get_device_id(),
+            predicate=lambda d: len(d) >= 1 and d[0] == RxNotification.DEVICE_UNIQUE_IDENTIFIER,
+        )
         if id_data:
             info.device_id = parse_device_id(id_data)
 
-        mac_data = await self.send_and_wait(get_mac_address())
+        mac_data = await self.send_and_wait(
+            get_mac_address(),
+            predicate=lambda d: len(d) >= 1 and d[0] == RxNotification.MAC_ADDRESS,
+        )
         if mac_data:
             info.mac_address = parse_mac_address(mac_data)
 
