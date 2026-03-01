@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .. import protocol as proto
+from ..ble import protocol as proto
 from . import Command, CommandContext
 
 

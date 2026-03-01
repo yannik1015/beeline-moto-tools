@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import textwrap
 
-from .. import protocol as proto
+from ..ble import protocol as proto
 from . import Command, CommandContext
 from .parsers import (
     parse_junction,

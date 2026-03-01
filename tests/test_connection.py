@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 
-from src.connection import BeelineConnection
-from src.protocol import decode_rx
+from src.ble.connection import BeelineConnection
+from src.ble.protocol import decode_rx
 
 
 class TestLogCallback:

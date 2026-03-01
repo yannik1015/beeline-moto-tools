@@ -1,6 +1,6 @@
 """Tests for the Beeline protocol encoder."""
 
-from src import protocol as proto
+from src.ble import protocol as proto
 
 
 class TestSetBearing:

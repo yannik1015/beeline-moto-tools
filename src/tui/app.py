@@ -13,11 +13,11 @@ from textual.widgets import Header, Input, ListView, RichLog, Static
 from textual import work
 from textual.worker import Worker
 
-from .scanner import find_beelines, scan_all
-from .connection import BeelineConnection
-from . import protocol as proto
-from .commands import COMMAND_MAP, CommandContext
-from .devices import DeviceManager
+from ..ble.scanner import find_beelines, scan_all
+from ..ble.connection import BeelineConnection
+from ..ble import protocol as proto
+from ..commands import COMMAND_MAP, CommandContext
+from ..devices import DeviceManager
 from .devices_panel import DevicesPanel
 from .suggester import CommandSuggester
 from .history import CommandHistory

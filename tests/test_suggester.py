@@ -1,5 +1,5 @@
 import pytest
-from src.suggester import CommandSuggester
+from src.tui.suggester import CommandSuggester
 
 
 @pytest.fixture

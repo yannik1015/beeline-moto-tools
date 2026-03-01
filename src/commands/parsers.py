@@ -1,6 +1,6 @@
 """Enum parsers shared by command handlers."""
 
-from .. import protocol as proto
+from ..ble import protocol as proto
 
 
 def parse_screen(arg: str) -> proto.Screen:

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from src.history import CommandHistory
+from src.tui.history import CommandHistory
 
 
 class TestCommandHistory:

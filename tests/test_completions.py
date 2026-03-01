@@ -1,4 +1,4 @@
-from src.completions import COMMANDS, ARG_COMPLETIONS
+from src.tui.completions import COMMANDS, ARG_COMPLETIONS
 
 
 class TestCompletionData:
