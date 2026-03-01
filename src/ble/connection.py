@@ -40,6 +40,7 @@ class BeelineConnection:
         self._rx_callbacks: list[Callable[[bytes], None]] = []
         self._rx_log: list[bytes] = []
         self._log = log_callback or _default_log
+        self.charge_status: tuple[int, ChargeStatus] | None = None
 
     @property
     def is_connected(self) -> bool:
@@ -157,12 +158,15 @@ class BeelineConnection:
             return None
 
     async def fetch_charge_status(self) -> tuple[int, ChargeStatus] | None:
-        """Query charge status. Returns (percentage, ChargeStatus) or None."""
+        """Query charge status, store it, and return (percentage, ChargeStatus) or None."""
         if not self.is_connected:
             return None
         data = await self.send_and_wait(get_charge_status())
         if data:
-            return parse_charge_status(data)
+            result = parse_charge_status(data)
+            if result:
+                self.charge_status = result
+            return result
         return None
 
     async def fetch_device_info(self) -> DeviceInfo | None:

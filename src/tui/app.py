@@ -145,7 +145,6 @@ class BeelineApp(App):
     }
     #input-bar {
         height: auto;
-        dock: bottom;
     }
     #prompt {
         width: auto;
@@ -158,7 +157,6 @@ class BeelineApp(App):
         width: 1fr;
     }
     #statusbar {
-        dock: bottom;
         height: 1;
         padding: 0 1;
     }
@@ -193,7 +191,6 @@ class BeelineApp(App):
         self.history = CommandHistory()
         self.device_manager = DeviceManager()
         self._sequence_worker: Worker | None = None
-        self._battery: tuple[int, str] | None = None  # (percentage, status_name)
         self._battery_timer = None
 
     def compose(self) -> ComposeResult:
@@ -253,6 +250,14 @@ class BeelineApp(App):
                 hints.update(Text(DEFAULT_KEYHINTS))
         except Exception:
             pass
+
+    @property
+    def _battery(self) -> tuple[int, str] | None:
+        """Read battery state from the connection, if available."""
+        if self.conn and self.conn.is_connected and self.conn.charge_status:
+            pct, status = self.conn.charge_status
+            return (pct, status.name)
+        return None
 
     def _refresh_device_list(self) -> None:
         try:
@@ -339,34 +344,34 @@ class BeelineApp(App):
             self.devices_visible = True
 
     def _update_status_battery(self) -> None:
-        """Update the battery indicator in the status bar."""
+        """Update the device name and battery indicator in the status bar."""
         try:
             widget = self.query_one("#status-battery", Static)
-            if self._battery:
-                pct, status = self._battery
+            battery = self._battery
+            if battery:
+                pct, status = battery
                 if status == "CHARGING":
                     icon = "\u26a1\ufe0f"
                 elif pct > 50:
                     icon = "\U0001f50b"
                 else:
                     icon = "\U0001faab"
-                widget.update(Text(f"{icon} {pct}%"))
+                entry = self.device_manager._find(self.conn.address)
+                name = entry.name if entry else self.conn.address
+                widget.update(Text(f"{name}  {icon} {pct}%"))
             else:
                 widget.update("")
         except Exception:
             pass
 
     async def _poll_battery(self) -> None:
-        """Fetch charge status from the device and refresh the panel."""
+        """Fetch charge status from the device and refresh the UI."""
         if not self.conn or not self.conn.is_connected:
             return
         try:
-            result = await self.conn.fetch_charge_status()
-            if result:
-                pct, status = result
-                self._battery = (pct, status.name)
-                self._refresh_device_list()
-                self._update_status_battery()
+            await self.conn.fetch_charge_status()
+            self._refresh_device_list()
+            self._update_status_battery()
         except Exception:
             pass
 
@@ -378,11 +383,10 @@ class BeelineApp(App):
         self.run_worker(self._poll_battery(), exclusive=False)
 
     def _stop_battery_polling(self) -> None:
-        """Stop battery polling and clear state."""
+        """Stop battery polling and refresh the UI."""
         if self._battery_timer is not None:
             self._battery_timer.stop()
             self._battery_timer = None
-        self._battery = None
         self._update_status_battery()
 
     def _cancel_sequence(self) -> None:
