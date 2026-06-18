@@ -4,6 +4,10 @@ A terminal interface for communicating with the [Beeline Moto II](https://beelin
 
 Built by reverse-engineering the Beeline Android app's BLE protocol. Useful for testing, debugging, and exploring the device's capabilities outside the official app.
 
+## Disclaimer
+
+This software is provided for informational purposes only. Not for commercial use. Do not attempt to use it to navigate and especially not while riding a motorcycle.
+
 ## Features
 
 - Scan for and connect to Beeline devices over BLE
