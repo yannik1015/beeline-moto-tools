@@ -72,7 +72,7 @@ Navigation:
   speed_limit <value>        Set speed limit
   nav_destination <lat> <lon>  Set navigation destination
   nav_position <lat> <lon> [speed_mps] [heading_deg]  Set current nav position
-  screen <name|id>           Set screen (V2)
+  screen <name|id> [loop]    Set screen (auto-V3 on fw >= 4.3)
   screen_v3 <loop> <screen>  Set screen (V3 loop+screen)
   nav_overlay <type> [dur]   Set navigation overlay
   junction <type> [exit]     Set junction indicator
@@ -206,6 +206,10 @@ class BeelineApp(App):
         width: auto;
         color: $text-muted;
     }
+    #status-screen {
+        width: auto;
+        color: $text-muted;
+    }
     #status-hints {
         width: 1fr;
         text-align: right;
@@ -238,6 +242,7 @@ class BeelineApp(App):
         self._phone_battery_timer = None
         self._geomagnetics_timer = None
         self._last_battery_state: tuple[int, ChargeStatus] | None = None
+        self._last_screen_state: tuple[int, int] | None = None
         self._tracker_snapshot_seen = False
         self._last_nav_loop: ScreenLoop | None = None
         self._background_broadcasts_enabled = True
@@ -286,6 +291,7 @@ class BeelineApp(App):
             )
         with Horizontal(id="statusbar"):
             yield Static("", id="status-battery")
+            yield Static("", id="status-screen")
             yield Static(Text(DEFAULT_KEYHINTS), id="status-hints")
 
     def on_mount(self) -> None:
@@ -348,8 +354,18 @@ class BeelineApp(App):
             pass
 
     def _handle_device_rx(self, data: bytes) -> None:
-        if not data or data[0] != RxNotification.POWER_STATUS:
+        if not data:
             return
+        if data[0] == RxNotification.POWER_STATUS:
+            self._handle_battery_rx(data)
+        elif (
+            data[0] == RxNotification.USER_TRIGGERED_EVENT
+            and len(data) >= 4
+            and data[1] == UserEvent.SCREEN_CHANGE
+        ):
+            self._handle_screen_change_rx(data)
+
+    def _handle_battery_rx(self, data: bytes) -> None:
         result = proto.parse_charge_status(data)
         if not result:
             return
@@ -359,6 +375,20 @@ class BeelineApp(App):
             return
         self._last_battery_state = result
         self._refresh_battery_ui()
+
+    def _handle_screen_change_rx(self, data: bytes) -> None:
+        """Track the device's current V3 loop/screen (SCREEN_CHANGE ... loop+screen)."""
+        state = (data[2], data[3])
+        if state == self._last_screen_state:
+            return
+        self._last_screen_state = state
+        try:
+            if self._app_thread_id == threading.get_ident():
+                self._update_status_screen()
+            else:
+                self.call_from_thread(self._update_status_screen)
+        except Exception:
+            self._update_status_screen()
 
     def _refresh_battery_ui(self) -> None:
         try:
@@ -435,9 +465,13 @@ class BeelineApp(App):
             return
         self.log_system(f"Reconnecting to {default.name}...")
         try:
+            self._last_screen_state = None
+            self._update_status_screen()
             conn = BeelineConnection(default.address, log_callback=self._connection_log)
-            await conn.connect()
+            # Hook RX before connect(): the device pushes its current
+            # SCREEN_CHANGE (loop+screen) as the very first notification.
             conn.on_rx(self._handle_device_rx)
+            await conn.connect()
             self.conn = conn
             info = await conn.fetch_device_info()
             if info:
@@ -463,6 +497,20 @@ class BeelineApp(App):
                 widget.update(Text(f"{name}  {battery_indicator(pct, status)}"))
             else:
                 widget.update("")
+        except Exception:
+            pass
+
+    def _update_status_screen(self) -> None:
+        """Show the device's current loop/screen from the last SCREEN_CHANGE."""
+        try:
+            widget = self.query_one("#status-screen", Static)
+            if not self._last_screen_state:
+                widget.update("")
+                return
+            loop, screen = self._last_screen_state
+            loop_name = proto._enum_name(ScreenLoop, loop)
+            screen_name = proto._enum_name(LoopScreen, screen)
+            widget.update(Text(f" loop={loop_name.lower()} screen={screen_name.lower()}"))
         except Exception:
             pass
 
@@ -1147,14 +1195,18 @@ class BeelineApp(App):
                 self.log_error("Already connected to another device. Disconnect first.")
                 return
         else:
+            self._last_screen_state = None
+            self._update_status_screen()
             conn = BeelineConnection(event.address, log_callback=self._connection_log)
+            # Hook RX before connect(): the device pushes its current
+            # SCREEN_CHANGE (loop+screen) as the very first notification.
+            conn.on_rx(self._handle_device_rx)
             try:
                 await conn.connect()
             except Exception as e:
                 detail = str(e) or type(e).__name__
                 self.log_error(f"Connection failed: {detail}")
                 return
-            conn.on_rx(self._handle_device_rx)
             self.conn = conn
             self.device_manager.mark_known(event.address)
             if not self.device_manager.get_default():

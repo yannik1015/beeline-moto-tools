@@ -17,6 +17,45 @@ from .protocol import (
     parse_charge_status,
 )
 from ..types import RxNotification
+from .models import (
+    ALL_MODELS, BeelineModel, FirmwareVersion, ModelCapabilities,
+    command_availability,
+)
+
+
+def guess_model_from_name(name: str | None) -> BeelineModel | None:
+    """Best-effort model detection from the BLE advertised name.
+
+    Note: Moto II advertises "Moto II"; classic Motos advertise "Moto".
+    Order matters — check longer names first.
+    """
+    if not name:
+        return None
+    n = name.lower()
+    if "moto ii" in n or "moto2" in n:
+        return BeelineModel.MOTO2
+    if "moto metal" in n:
+        return BeelineModel.MOTO_METAL
+    if "triumph" in n:
+        return BeelineModel.MOTO_TRIUMPH
+    if "velo" in n:
+        return BeelineModel.VELO2 if ("velo 2" in n or "velo2" in n) else BeelineModel.VELO
+    if "moto" in n:
+        return BeelineModel.MOTO
+    return None
+
+
+def guess_model_from_hardware(hw_data: bytes | None) -> BeelineModel | None:
+    """Model id reported by GET_HARDWARE_VERSION (int16 at payload[1:3]).
+
+    Verified live on a Moto 1: product=2 == BeelineModel.MOTO.
+    """
+    if not hw_data or len(hw_data) < 3:
+        return None
+    try:
+        return BeelineModel(int.from_bytes(hw_data[1:3], "big"))
+    except ValueError:
+        return None
 
 
 def _default_log(msg: str, level: str = "info") -> None:
@@ -24,7 +63,7 @@ def _default_log(msg: str, level: str = "info") -> None:
 
 
 class BeelineConnection:
-    """Manages a BLE connection to a Beeline Moto II device."""
+    """Manages a BLE connection to a Beeline device (Moto II and classic Moto/Velo)."""
 
     def __init__(
         self,
@@ -42,6 +81,22 @@ class BeelineConnection:
         self._rx_log: list[bytes] = []
         self._log = log_callback or _default_log
         self.charge_status: tuple[int, ChargeStatus] | None = None
+        self.firmware_version: FirmwareVersion | None = None
+        self.model: BeelineModel | None = None
+
+    @property
+    def capabilities(self) -> ModelCapabilities | None:
+        """Capability matrix for the detected model, or None if unknown."""
+        return ALL_MODELS.get(self.model) if self.model is not None else None
+
+    def set_model(self, model: BeelineModel | None) -> None:
+        """Set/override the device model used for command capability warnings."""
+        self.model = model
+        if model is not None:
+            caps = ALL_MODELS[model]
+            self._log(
+                f"Device model: {caps.title} (id={model.value})", "info"
+            )
 
     @property
     def is_connected(self) -> bool:
@@ -129,6 +184,15 @@ class BeelineConnection:
         """Send a command to the TX characteristic."""
         if not self.is_connected:
             raise RuntimeError("Not connected")
+        if self.model is not None and data:
+            try:
+                reason = command_availability(self.model, self.firmware_version, Command(data[0]))
+            except ValueError:
+                reason = None
+            if reason:
+                # Warn but still send — firmware behaviour is the final word,
+                # and experimentation on unknown builds should stay possible.
+                self._log(f"Warning: {reason} — sending anyway", "error")
         self._log(format_command(data), "tx")
         await self._client.write_gatt_char(TX_UUID, data, response=False)
 
@@ -208,6 +272,8 @@ class BeelineConnection:
         )
         if fw_data:
             info.firmware_version = parse_firmware_version(fw_data)
+            if info.firmware_version:
+                self.firmware_version = FirmwareVersion.parse(info.firmware_version)
 
         hw_data = await self.send_and_wait(
             get_hardware_version(),
@@ -215,6 +281,10 @@ class BeelineConnection:
         )
         if hw_data:
             info.hardware_version = parse_hardware_version(hw_data)
+            if self.model is None:
+                detected = guess_model_from_hardware(hw_data)
+                if detected is not None:
+                    self.set_model(detected)
 
         id_data = await self.send_and_wait(
             get_device_id(),
@@ -229,6 +299,11 @@ class BeelineConnection:
         )
         if mac_data:
             info.mac_address = parse_mac_address(mac_data)
+
+        if self.model is None:
+            guessed = guess_model_from_name(getattr(self._device, "name", None))
+            if guessed is not None:
+                self.set_model(guessed)
 
         return info
 

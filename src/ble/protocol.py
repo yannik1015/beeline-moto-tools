@@ -5,6 +5,7 @@ All multi-byte integers use big-endian (network) byte order.
 """
 
 import enum
+import re
 import struct
 
 from ..types import (
@@ -302,8 +303,121 @@ def set_screen_v3(loop: ScreenLoop, screen: LoopScreen) -> bytes:
     return bytes([Command.SET_SCREEN, int(loop), int(screen)])
 
 
+#: Legacy V2 screen ids mapped to V3 (loop, screen) pairs, for firmware that
+#: only accepts the V3 frame (see models.supports_v3_screens). Loop/screen wire
+#: values are the firmware v31/x31 enums. Loop choice: idle/disconnected
+#: screens follow their legacy name; ride screens use TRACKING; nav screens
+#: ARROW_NAVIGATION; settings screens SETTING; screen-only transitions
+#: (align, confirm, go back) use NONE = "keep the current loop" — the pairing
+#: the app itself sends (APK 4.2.9196 as8: NONE+CONFIRM_END_RIDE,
+#: NONE+ORIENTATION_ALIGNMENT, NONE+PREVIOUS_SCREEN, IDLE+HOME).
+#: Only screens verified/mapped are listed; BACKLIGHT (use SET_BACKLIGHT),
+#: CALIBRATION and UNKNOWN have no V3 equivalent in the 4.2.9196 x31 enum.
+_V2_TO_V3_SCREEN: dict[Screen, tuple[ScreenLoop, LoopScreen]] = {
+    Screen.NAVIGATION: (ScreenLoop.ARROW_NAVIGATION, LoopScreen.ARROW_NAVIGATION),
+    Screen.SPEEDOMETER: (ScreenLoop.TRACKING, LoopScreen.SPEEDOMETER),
+    Screen.CLOCK: (ScreenLoop.IDLE, LoopScreen.CLOCK),
+    Screen.BATTERY_INFO: (ScreenLoop.IDLE, LoopScreen.BATTERY),
+    Screen.RIDE_SUMMARY: (ScreenLoop.TRACKING, LoopScreen.RIDE_SUMMARY),
+    Screen.END_RIDE_CONFIRMATION: (ScreenLoop.NONE, LoopScreen.CONFIRM_END_RIDE),
+    Screen.WHERE_TO: (ScreenLoop.IDLE, LoopScreen.START_RIDE_LIST),  # start-ride menu is IDLE loop (live)
+    Screen.PAIRING_DETAILS: (ScreenLoop.SETTING, LoopScreen.SETTINGS_PAIRED_WITH),
+    Screen.UNPAIR_CONFIRMATION: (ScreenLoop.SETTING, LoopScreen.SETTINGS_UNPAIR_CONFIRMATION),
+    Screen.CLOCK_DISCONNECTED: (ScreenLoop.IDLE_DISCONNECTED, LoopScreen.CLOCK),
+    Screen.COMPASS_NORTH_DISCONNECTED: (ScreenLoop.IDLE_DISCONNECTED, LoopScreen.ORIENTATION_ALIGNMENT),
+    Screen.BATTERY_INFO_DISCONNECTED: (ScreenLoop.IDLE_DISCONNECTED, LoopScreen.BATTERY),
+    Screen.UNPAIR_DISCONNECTED: (ScreenLoop.SETTING, LoopScreen.SETTINGS_UNPAIR),
+    Screen.UNPAIR_CONFIRMATION_DISCONNECTED: (ScreenLoop.SETTING, LoopScreen.SETTINGS_UNPAIR_CONFIRMATION),
+    Screen.BATTERY_INFO_AWAITING_DESTINATION: (ScreenLoop.IDLE, LoopScreen.BATTERY),
+    Screen.HW_TEST: (ScreenLoop.TEST, LoopScreen.NONE),
+    Screen.HW_TEST_COMPLETE: (ScreenLoop.TEST, LoopScreen.NONE),
+    Screen.CURRENT_STATS: (ScreenLoop.TRACKING, LoopScreen.DISTANCE_STATISTICS),
+    Screen.SETTINGS_CALIBRATE: (ScreenLoop.SETTING, LoopScreen.ENTERING_SETTINGS_MENU),
+    Screen.SETTINGS_UNPAIR: (ScreenLoop.SETTING, LoopScreen.SETTINGS_UNPAIR),
+    Screen.SETTINGS_ABOUT: (ScreenLoop.SETTING, LoopScreen.SETTINGS_ABOUT),
+    Screen.SETTINGS_EXIT: (ScreenLoop.SETTING, LoopScreen.SETTINGS_EXIT),
+    Screen.SETTINGS_FIRMWARE_VERSION: (ScreenLoop.SETTING, LoopScreen.SETTINGS_FIRMWARE_VERSION),
+    Screen.SETTINGS_ENTRY: (ScreenLoop.SETTING, LoopScreen.ENTERING_SETTINGS_MENU),
+    Screen.SETTINGS_ENTRY_RIDING: (ScreenLoop.SETTING, LoopScreen.ENTERING_SETTINGS_MENU),
+    Screen.SETTINGS_ENTRY_IDLE: (ScreenLoop.SETTING, LoopScreen.ENTERING_SETTINGS_MENU),
+    Screen.SETTINGS_ENTRY_DISCONNECTED: (ScreenLoop.SETTING, LoopScreen.ENTERING_SETTINGS_MENU),
+    Screen.NAVIGATION_ALIGNMENT: (ScreenLoop.NONE, LoopScreen.ORIENTATION_ALIGNMENT),
+    Screen.REROUTING_ERROR: (ScreenLoop.ARROW_NAVIGATION, LoopScreen.REROUTE_ERROR),
+    Screen.RIDE_STATS_DISTANCE: (ScreenLoop.TRACKING, LoopScreen.DISTANCE_STATISTICS),
+    Screen.RIDE_STATS_TIME: (ScreenLoop.TRACKING, LoopScreen.TIME_STATISTICS),
+    Screen.SETTINGS_REG_INFO: (ScreenLoop.SETTING, LoopScreen.SETTINGS_LEGAL),
+    Screen.BRIGHTNESS: (ScreenLoop.SETTING, LoopScreen.ADJUST_BRIGHTNESS),
+    # Moto 1 (classic generation) has no map/polyline UI; only Velo2/Moto II/Bosch.
+    Screen.NAVIGATION_MAP: (ScreenLoop.MAP_NAVIGATION, LoopScreen.MAP_NAVIGATION),
+    Screen.RETURN_TO_LAST_SCREEN: (ScreenLoop.NONE, LoopScreen.PREVIOUS_SCREEN),
+    Screen.RIDE_BRIGHTNESS_ADJUST: (ScreenLoop.SETTING, LoopScreen.ADJUST_BRIGHTNESS),
+    Screen.RIDE_JOURNEY_INFO: (ScreenLoop.TRACKING, LoopScreen.JOURNEY_INFORMATION),
+    Screen.RIDE_MANUAL_PAUSE: (ScreenLoop.TRACKING, LoopScreen.MANUAL_PAUSE),
+}
+
+
+def v3_screen_pair(screen: Screen) -> tuple[ScreenLoop, LoopScreen] | None:
+    """V3 (loop, screen) pair for a legacy V2 screen id, or None if unmapped."""
+    return _V2_TO_V3_SCREEN.get(screen)
+
+
+#: Default loop for V3-native screen names that have no legacy V2 counterpart
+#: (home, start_ride, …). Same loop-inference rules as _V2_TO_V3_SCREEN.
+_V3_DEFAULT_LOOP: dict[LoopScreen, ScreenLoop] = {
+    LoopScreen.NONE: ScreenLoop.NONE,
+    LoopScreen.HOME: ScreenLoop.IDLE,  # APK as8:527 sends IDLE+HOME
+    LoopScreen.BATTERY: ScreenLoop.IDLE,  # live RX 04 03 01 02 = IDLE/BATTERY
+    LoopScreen.ENTERING_SETTINGS_MENU: ScreenLoop.SETTING,
+    LoopScreen.CLOCK: ScreenLoop.IDLE,
+    LoopScreen.ARROW_NAVIGATION: ScreenLoop.ARROW_NAVIGATION,
+    LoopScreen.MAP_NAVIGATION: ScreenLoop.MAP_NAVIGATION,
+    LoopScreen.JOURNEY_INFORMATION: ScreenLoop.TRACKING,
+    LoopScreen.SPEEDOMETER: ScreenLoop.TRACKING,
+    LoopScreen.TRACKING: ScreenLoop.TRACKING,  # w11.getInitialTrackingScreen
+    LoopScreen.MANUAL_PAUSE: ScreenLoop.TRACKING,
+    LoopScreen.DISTANCE_STATISTICS: ScreenLoop.TRACKING,
+    LoopScreen.TIME_STATISTICS: ScreenLoop.TRACKING,
+    LoopScreen.RIDE_SUMMARY: ScreenLoop.TRACKING,
+    LoopScreen.CONFIRM_END_RIDE: ScreenLoop.NONE,  # APK as8:364
+    LoopScreen.REROUTE_ERROR: ScreenLoop.ARROW_NAVIGATION,
+    LoopScreen.SETTINGS_ABOUT: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_LEGAL: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_UNPAIR: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_PAIRED_WITH: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_UNPAIR_CONFIRMATION: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_EXIT: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_FIRMWARE_VERSION: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_LEGAL_FCC: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_LEGAL_CE: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_LEGAL_CONTACT: ScreenLoop.SETTING,
+    LoopScreen.ADJUST_BRIGHTNESS: ScreenLoop.SETTING,
+    LoopScreen.ORIENTATION_ALIGNMENT: ScreenLoop.NONE,  # APK as8:508
+    LoopScreen.SETTINGS_RESET: ScreenLoop.SETTING,
+    LoopScreen.SETTINGS_RESET_CONFIRMATION: ScreenLoop.SETTING,
+    # Live correction 2026-12-08: Moto 1 fw 4.3.773 shows the start-ride menu
+    # with IDLE loop (SCREEN_CHANGE 04 03 01 26), not TRACKING as inferred.
+    LoopScreen.START_RIDE: ScreenLoop.IDLE,
+    LoopScreen.CONFIRM_START_RIDE: ScreenLoop.IDLE,
+    LoopScreen.ELEVATION_OVERVIEW: ScreenLoop.MAP_NAVIGATION,  # APK as8:370
+    LoopScreen.START_RIDE_LIST: ScreenLoop.IDLE,
+    LoopScreen.START_RIDE_PLACES: ScreenLoop.IDLE,
+    LoopScreen.START_RIDE_ROUTES: ScreenLoop.IDLE,
+    LoopScreen.START_RIDE_PLACES_CONFIRM: ScreenLoop.IDLE,
+    LoopScreen.START_RIDE_ROUTES_CONFIRM: ScreenLoop.IDLE,
+    LoopScreen.PREVIOUS_SCREEN: ScreenLoop.NONE,  # APK as8:334
+}
+
+
+def v3_default_loop(screen: LoopScreen) -> ScreenLoop:
+    """Best-guess loop for a V3-native screen name (overridable per command)."""
+    return _V3_DEFAULT_LOOP.get(screen, ScreenLoop.NONE)
+
+
 def set_navigation_screen(overlay: NavOverlay = NavOverlay.DISTANCE) -> bytes:
-    """Enter navigation screen with overlay (matches APK's ShowNavigationScreenV2)."""
+    """Enter navigation screen with overlay (matches APK's ShowNavigationScreenV2).
+
+    V2 firmware only: V3 firmware parses SET_SCREEN as [loop][screen], so use
+    set_screen_v3(ScreenLoop.ARROW_NAVIGATION, LoopScreen.ARROW_NAVIGATION)."""
     return bytes([Command.SET_SCREEN, int(Screen.NAVIGATION), int(overlay)])
 
 
@@ -317,18 +431,32 @@ def set_route_status(status: RouteStatus) -> bytes:
     return bytes([Command.SET_ROUTE_STATUS, int(status)])
 
 
+# The Android app validates street names against this charset and truncates
+# to 10 characters before sending (APK 4.2.9196: c2c.d regex + vxc.Y UTF-8).
+_ROAD_REF_ALLOWED = re.compile(r"[^A-Za-z0-9\s.,\-:/\\()½¼¾]")
+
+
+def _sanitize_road_ref(road_ref: str) -> str:
+    """Filter to the device charset and cap at 10 chars, like the official app."""
+    return _ROAD_REF_ALLOWED.sub("", road_ref)[:10]
+
+
 def set_junction_indicator(
     junction: Junction,
     exit_number: int = 0,
     road_ref: str = "",
 ) -> bytes:
-    """Set junction/turn indicator."""
+    """Set junction/turn indicator.
+
+    road_ref is sanitized: characters outside [A-Za-z0-9 space . , - : / \\ ( ) ½ ¼ ¾]
+    are dropped (names with leftovers are silently truncated to 10 chars).
+    """
     data = bytes([Command.SET_JUNCTION_INDICATOR])
     data += _int16_be(int(junction))
     data += bytes([exit_number & 0xFF])
-    if road_ref:
-        encoded = road_ref[:10].encode("utf-8")
-        data += encoded
+    ref = _sanitize_road_ref(road_ref)
+    if ref:
+        data += ref.encode("utf-8")
     return data
 
 
@@ -620,11 +748,10 @@ def decode_rx(data: bytes) -> str:
         detail = f" → {event_name}"
         if data[1] == UserEvent.SCREEN_CHANGE:
             if len(data) >= 4:
-                # V3 format: [loop_type, screen]
-                detail += f" screen={_enum_name(LoopScreen, data[3])}"
+                # V3 format: [loop_type, screen] — always show the loop so the
+                # current loop state is visible on every screen change.
                 loop = _enum_name(ScreenLoop, data[2])
-                if loop not in ("NONE", "IDLE"):
-                    detail += f" loop={loop}"
+                detail += f" loop={loop} screen={_enum_name(LoopScreen, data[3])}"
             elif len(data) >= 3:
                 # Legacy format: [screen]
                 detail += f" screen={_enum_name(Screen, data[2])}"

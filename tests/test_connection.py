@@ -1,16 +1,65 @@
 """Tests for BeelineConnection."""
 
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from src.ble.connection import BeelineConnection
+from src.ble.models import BeelineModel, FirmwareVersion
 from src.ble.protocol import decode_rx
 from src.devices import DeviceInfo
 
 
-class TestLogCallback:
+class TestModelAwareness:
+    def test_guess_model_from_name(self):
+        from src.ble.connection import guess_model_from_name
+        from src.ble.models import BeelineModel
+        assert guess_model_from_name("Beeline Moto II") == BeelineModel.MOTO2
+        assert guess_model_from_name("Beeline Moto") == BeelineModel.MOTO
+        assert guess_model_from_name("Beeline Moto Metal") == BeelineModel.MOTO_METAL
+        assert guess_model_from_name("Beeline Velo") == BeelineModel.VELO
+        assert guess_model_from_name("Beeline Velo 2") == BeelineModel.VELO2
+        assert guess_model_from_name(None) is None
+        assert guess_model_from_name("Random Thing") is None
+
+    def test_guess_model_from_hardware(self):
+        """Live Moto 1 capture: HARDWARE_VERSION payload identifies product=2 = MOTO."""
+        from src.ble.connection import guess_model_from_hardware
+        from src.ble.models import BeelineModel
+
+        assert guess_model_from_hardware(b"\x02\x00\x02\x02\x00") == BeelineModel.MOTO
+        assert guess_model_from_hardware(b"\x02\x00\x09\x01\x00") == BeelineModel.MOTO2
+        assert guess_model_from_hardware(b"\x02\x00\x64\x00\x00") == BeelineModel.BOSCH
+        assert guess_model_from_hardware(b"\x02\x00\x07\x00\x00") is None  # no id 7
+        assert guess_model_from_hardware(None) is None
+        assert guess_model_from_hardware(b"\x02\x00") is None
+
+    def test_capabilities_property(self):
+        from src.ble.models import BeelineModel
+
+        conn = BeelineConnection("fake-address")
+        assert conn.capabilities is None
+        conn.set_model(BeelineModel.MOTO)
+        assert conn.capabilities is not None
+        assert conn.capabilities.legacy_dfu_prefix == "MotoUp"
+
+    @pytest.mark.asyncio
+    async def test_send_warns_on_unsupported_command(self):
+        """Setting a model and sending a command it lacks logs a warning but still writes."""
+        conn = BeelineConnection("fake-address")
+        logs = []
+        conn._log = lambda msg, level="info": logs.append((msg, level))
+        conn.set_model(BeelineModel.MOTO)
+        conn.firmware_version = FirmwareVersion(4, 3, 0)
+        conn._client = AsyncMock()
+        conn._client.is_connected = True
+
+        await conn.send(bytes([0x26]))  # SET_LED — Moto 1 has no LED
+
+        msgs = [m for m, _ in logs]
+        assert any("no LED" in m for m in msgs)
+        conn._client.write_gatt_char.assert_awaited_once()
     def test_rx_handler_uses_callback(self):
         """_handle_rx should call log_callback with level='rx'."""
         logs = []
@@ -45,6 +94,27 @@ class TestAddressProperty:
             address = "11:22:33:44:55:66"
         conn = BeelineConnection(FakeDevice())
         assert conn.address == "11:22:33:44:55:66"
+
+
+class TestScreenStateStatus:
+    """The TUI status bar shows the device loop/screen from the first
+    SCREEN_CHANGE push, without waiting for a manual screen change."""
+
+    def test_widget_updates_from_first_rx(self):
+        import asyncio
+        from src.tui.app import BeelineApp
+
+        async def scenario():
+            app = BeelineApp()
+            async with app.run_test() as pilot:
+                app._handle_device_rx(bytes([0x04, 0x03, 0x01, 0x01]))
+                await pilot.pause()
+                assert app.query_one("#status-screen").render().plain.strip() == "loop=idle screen=home"
+                app._handle_device_rx(bytes([0x04, 0x03, 0x01, 0x26]))
+                await pilot.pause()
+                assert app.query_one("#status-screen").render().plain.strip() == "loop=idle screen=start_ride"
+
+        asyncio.run(scenario())
 
 
 class TestWaitForRx:

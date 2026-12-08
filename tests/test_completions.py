@@ -19,6 +19,16 @@ class TestCompletionData:
         assert completions is not None
         assert "navigation" in completions
 
+    def test_arg_completions_screen_includes_v3_names(self):
+        # The completer must offer every name parse_screen() accepts.
+        completions = ARG_COMPLETIONS.get(("screen", 0))
+        assert completions is not None
+        assert "home" in completions
+        assert "start_ride" in completions
+        # names present in both enums appear exactly once
+        assert completions.count("speedometer") == 1
+        assert completions == sorted(completions)
+
     def test_arg_completions_has_junction(self):
         completions = ARG_COMPLETIONS.get(("junction", 0))
         assert completions is not None

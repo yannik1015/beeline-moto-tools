@@ -1,6 +1,10 @@
 __pycache__/
 *.pyc
 .venv/
+bin/
+lib/
+lib64
+pyvenv.cfg
 apk-analysis/apk/
 apk-analysis/decompiled/
 *.apk
@@ -9,3 +13,4 @@ tools/LocationHelper.app/Contents/MacOS/LocationHelper
 tools/LocationHelper.app/Contents/_CodeSignature/
 tools/.swift-module-cache/
 tools/.swift-tmp/
+*.swp

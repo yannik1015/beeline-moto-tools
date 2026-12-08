@@ -1,6 +1,6 @@
 # Beeline Moto II CLI
 
-A terminal interface for communicating with the [Beeline Moto II](https://beeline.co/) navigation device over Bluetooth Low Energy.
+A terminal interface for communicating with [Beeline](https://beeline.co/) navigation devices over Bluetooth Low Energy — the Moto II and the classic generation (original Moto, Moto Metal, Moto Triumph, Velo, Velo 2).
 
 Built by reverse-engineering the Beeline Android app's BLE protocol. Useful for testing, debugging, and exploring the device's capabilities outside the official app.
 
@@ -18,6 +18,7 @@ This software is provided for informational purposes only. Not for commercial us
 - Decode and display incoming device notifications (button presses, screen changes, orientation)
 - Remembers last connected device for quick reconnection
 - Interactive TUI with command history, colour-coded output, and inline help
+- Device model awareness: detects the connected model and warns when a command is not supported by it (e.g. polyline/LED commands on the classic Moto). Use `model <name>` to override, `model status` to inspect capabilities.
 
 ## Setup
 
@@ -72,5 +73,5 @@ Protocol details are documented in `apk-analysis/gatt-profile.md`, derived from 
 ## Tests
 
 ```bash
-pytest
+pytest tests/
 ```

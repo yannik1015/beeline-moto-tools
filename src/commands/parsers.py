@@ -12,8 +12,13 @@ from ..types import (
 )
 
 
-def parse_screen(arg: str) -> Screen:
-    """Parse screen name or ID."""
+def parse_screen(arg: str) -> Screen | LoopScreen:
+    """Parse a screen name or ID.
+
+    Names resolve against the legacy V2 Screen enum first (stable names), then
+    native V3 LoopScreen names (home, start_ride, ...). Numeric IDs keep their
+    historic meaning: legacy Screen ids; use `screen_v3 <loop> <id>` for raw
+    V3 ids."""
     try:
         return Screen(int(arg))
     except (ValueError, KeyError):
@@ -22,7 +27,13 @@ def parse_screen(arg: str) -> Screen:
     try:
         return Screen[name]
     except KeyError:
-        names = [s.name.lower() for s in Screen]
+        pass
+    try:
+        return LoopScreen[name]
+    except KeyError:
+        names = [s.name.lower() for s in Screen] + [
+            s.name.lower() for s in LoopScreen if not Screen.__members__.get(s.name)
+        ]
         raise ValueError(f"Unknown screen '{arg}'. Options: {', '.join(names)}")
 
 

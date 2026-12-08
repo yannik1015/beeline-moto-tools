@@ -1,6 +1,8 @@
 # Update: Device Capability Matrix & Firmware Gates (`co.beeline.device.q`, `co.beeline.device.b0`)
 This section captures the per‑model capability flags and the firmware gates used by the app to decide which features/commands are enabled.
 
+> Cross‑verified against Beeline Android APK **v4.2.9196** (model enum `w11`): every per‑model gate and flag below matches, including MOTO2's `waypointScreenSupportedVersion = 4.1.0` and `elevationGraphSupportedVersion = null`. The Python mirror of this matrix is `src/ble/models.py` (used for command capability warnings on classic Moto/Velo devices).
+
 ### Firmware Version Helpers (Gate Semantics)
 - `fa.b` is `FirmwareVersion(major, minor, build)`. `fa/b.java`
 - **Important:** `fa.b.g(other)` and `fa.b.h(other)` compare **major/minor only** (build is ignored). This means `4.3.773` is treated as `>= 4.3.0` for all gates. `fa/b.java`

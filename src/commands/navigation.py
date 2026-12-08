@@ -5,6 +5,7 @@ from __future__ import annotations
 import textwrap
 
 from ..ble import protocol as proto
+from ..ble.models import supports_v3_screens
 from ..types import (
     Junction,
     LoopScreen,
@@ -28,6 +29,20 @@ from .parsers import (
 
 def _enum_names(enum_cls: type) -> list[str]:
     return sorted(m.name.lower() for m in enum_cls)
+
+
+# Screen names offered to the completer: the legacy V2 `Screen` enum names
+# first, plus the V3-only `LoopScreen` names (home, start_ride, ...). Members
+# that exist in both enums (speedometer, clock, ...) appear only once. This
+# list mirrors exactly what parse_screen() accepts.
+def _screen_completion_names() -> list[str]:
+    legacy_screen_names = _enum_names(Screen)
+    v3_only_names = [
+        screen.name.lower()
+        for screen in LoopScreen
+        if screen.name not in Screen.__members__
+    ]
+    return sorted(legacy_screen_names + v3_only_names)
 
 
 async def cmd_bearing(ctx: CommandContext, args: list[str]) -> None:
@@ -56,13 +71,38 @@ async def cmd_speed_limit(ctx: CommandContext, args: list[str]) -> None:
 
 async def cmd_screen(ctx: CommandContext, args: list[str]) -> None:
     if not args:
-        ctx.log_info("Usage: screen <name|id>")
+        ctx.log_info("Usage: screen <name|id> [loop]")
         opts = ", ".join(s.name.lower() for s in Screen)
+        v3_only = ", ".join(
+            s.name.lower() for s in LoopScreen if not Screen.__members__.get(s.name)
+        )
         for line in textwrap.wrap(f"  Options: {opts}", width=72, subsequent_indent="    "):
             ctx.log_info(line)
+        for line in textwrap.wrap(f"  V3 screens: {v3_only}", width=72, subsequent_indent="    "):
+            ctx.log_info(line)
+        ctx.log_info("  [loop] overrides the default loop (V3 screens only)")
         return
     screen = parse_screen(args[0])
-    await ctx.conn.send(proto.set_screen(screen))
+    conn = ctx.conn
+    if isinstance(screen, LoopScreen):
+        if len(args) > 1:
+            loop = parse_screen_loop(args[1])
+        else:
+            loop = proto.v3_default_loop(screen)
+        ctx.log_info(f"sending V3 frame loop={loop.name.lower()} screen={screen.name.lower()}")
+        await conn.send(proto.set_screen_v3(loop, screen))
+        return
+    if conn.model is not None and supports_v3_screens(conn.model, conn.firmware_version):
+        pair = proto.v3_screen_pair(screen)
+        if pair is not None:
+            ctx.log_info(
+                f"firmware {conn.firmware_version} uses V3 screens: sending "
+                f"loop={pair[0].name.lower()} screen={pair[1].name.lower()}"
+            )
+            await conn.send(proto.set_screen_v3(*pair))
+            return
+        ctx.log_info("no V3 mapping for that screen; sending legacy V2 frame")
+    await conn.send(proto.set_screen(screen))
 
 
 async def cmd_screen_v3(ctx: CommandContext, args: list[str]) -> None:
@@ -157,8 +197,8 @@ COMMANDS: list[Command] = [
     Command(name="speed", usage="speed <value>", handler=cmd_speed, min_args=1),
     Command(name="speed_limit", usage="speed_limit <value>", handler=cmd_speed_limit, min_args=1),
     Command(
-        name="screen", usage="screen <name|id>", handler=cmd_screen,
-        arg_completions={0: _enum_names(Screen)},
+        name="screen", usage="screen <name|id> [loop]", handler=cmd_screen,
+        arg_completions={0: _screen_completion_names(), 1: _enum_names(ScreenLoop)},
     ),
     Command(
         name="screen_v3", usage="screen_v3 <loop> <screen>", handler=cmd_screen_v3,

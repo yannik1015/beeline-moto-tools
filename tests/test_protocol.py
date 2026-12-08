@@ -69,6 +69,71 @@ class TestSetScreen:
     def test_navigation_map(self):
         assert proto.set_screen(proto.Screen.NAVIGATION_MAP) == bytes([0x0D, 0x23])
 
+    def test_battery_v3(self):
+        # Live Moto 1 fw 4.3.773: device reports IDLE loop + BATTERY screen as
+        # SCREEN_CHANGE 04 03 01 02; V2 value 4 means CLOCK in the V3 space.
+        assert proto.set_screen_v3(proto.ScreenLoop.IDLE, proto.LoopScreen.BATTERY) == bytes([0x0D, 0x01, 0x02])
+
+    def test_arrow_navigation_v3(self):
+        # Live: [0D 04 05] renders arrow navigation on Moto 1 fw 4.3.773.
+        assert proto.set_screen_v3(
+            proto.ScreenLoop.ARROW_NAVIGATION, proto.LoopScreen.ARROW_NAVIGATION
+        ) == bytes([0x0D, 0x04, 0x05])
+
+    def test_v3_pair_maps_legacy_battery(self):
+        assert proto.v3_screen_pair(proto.Screen.BATTERY_INFO) == (
+            proto.ScreenLoop.IDLE, proto.LoopScreen.BATTERY,
+        )
+
+    def test_v3_pair_unmapped(self):
+        assert proto.v3_screen_pair(proto.Screen.BACKLIGHT) is None
+
+    def test_v3_default_loop_matches_apk_pairs(self):
+        # APK as8: IDLE+HOME, NONE+CONFIRM_END_RIDE; w11 initial tracking screen.
+        assert proto.v3_default_loop(proto.LoopScreen.HOME) == proto.ScreenLoop.IDLE
+        assert proto.v3_default_loop(proto.LoopScreen.CONFIRM_END_RIDE) == proto.ScreenLoop.NONE
+        assert proto.v3_default_loop(proto.LoopScreen.START_RIDE) == proto.ScreenLoop.IDLE
+        assert proto.v3_default_loop(proto.LoopScreen.ELEVATION_OVERVIEW) == proto.ScreenLoop.MAP_NAVIGATION
+
+    def test_v3_default_loop_covers_every_screen(self):
+        missing = [s for s in proto.LoopScreen if s not in proto._V3_DEFAULT_LOOP]
+        assert not missing
+
+
+class TestParseScreen:
+    def test_v3_native_name(self):
+        from src.commands.parsers import parse_screen
+        from src.types import LoopScreen
+
+        assert parse_screen("home") is LoopScreen.HOME
+        assert parse_screen("start-ride") is LoopScreen.START_RIDE
+
+    def test_legacy_name_prefers_v2_enum(self):
+        from src.commands.parsers import parse_screen
+        from src.types import Screen
+
+        assert parse_screen("speedometer") is Screen.SPEEDOMETER  # auto-mapped to V3 in cmd_screen
+
+    def test_numeric_stays_legacy(self):
+        from src.commands.parsers import parse_screen
+        from src.types import Screen
+
+        assert parse_screen("4") is Screen.BATTERY_INFO
+
+    def test_unknown_lists_v3_names(self):
+        from src.commands.parsers import parse_screen
+        import pytest
+
+        with pytest.raises(ValueError, match="home"):
+            parse_screen("definitely-not-a-screen")
+
+    def test_every_screen_mapped_or_known_exception(self):
+        # BACKLIGHT is a command (SET_BACKLIGHT), CALIBRATION/UNKNOWN have no
+        # x31 equivalent in APK 4.2.9196. Everything else must have a V3 pair.
+        exceptions = {proto.Screen.BACKLIGHT, proto.Screen.CALIBRATION, proto.Screen.UNKNOWN}
+        unmapped = {s for s in proto.Screen if proto.v3_screen_pair(s) is None}
+        assert unmapped == exceptions
+
 
 class TestSetRouteStatus:
     def test_on_route(self):
@@ -95,6 +160,22 @@ class TestSetJunctionIndicator:
     def test_with_road_ref(self):
         result = proto.set_junction_indicator(proto.Junction.STRAIGHT, road_ref="A1")
         assert result == bytes([0x1C, 0x10, 0x11, 0x00]) + b"A1"
+
+    def test_road_ref_truncated_to_10_chars(self):
+        result = proto.set_junction_indicator(
+            proto.Junction.TURN_LEFT, road_ref="ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        )
+        assert result == bytes([0x1C, 0x10, 0x0B, 0x00]) + b"ABCDEFGHIJ"
+
+    def test_road_ref_out_of_charset_dropped(self):
+        # App charset: [A-Za-z0-9\s.,-:/\\()½¼¾]* — 'é' and '!' are dropped.
+        result = proto.set_junction_indicator(proto.Junction.TURN_LEFT, road_ref="A!é1")
+        assert result == bytes([0x1C, 0x10, 0x0B, 0x00]) + b"A1"
+
+    def test_road_ref_fraction_chars_utf8(self):
+        # ½ is in the device charset and encodes as 2 UTF-8 bytes.
+        result = proto.set_junction_indicator(proto.Junction.TURN_LEFT, road_ref="A½")
+        assert result == bytes([0x1C, 0x10, 0x0B, 0x00]) + "A½".encode("utf-8")
 
 
 class TestSetEta:
@@ -174,11 +255,12 @@ class TestDecodeRx:
         assert "SPEEDOMETER" in result
 
     def test_screen_change_v3_format(self):
-        # V3 4-byte: loop=IDLE(1), screen=BATTERY(2)
+        # V3 4-byte: loop=IDLE(1), screen=BATTERY(2). The loop is always shown:
+        # live Moto 1 reports IDLE/BATTERY as 04 03 01 02.
         result = proto.decode_rx(bytes([0x04, 0x03, 0x01, 0x02]))
         assert "SCREEN_CHANGE" in result
+        assert "loop=IDLE" in result
         assert "screen=BATTERY" in result
-        assert "loop=" not in result  # IDLE is suppressed
 
     def test_screen_change_v3_non_idle_loop(self):
         # V3 4-byte: loop=TRACKING(3), screen=SPEEDOMETER(8)
