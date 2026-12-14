@@ -211,6 +211,38 @@ def supports_v3_screens(model: BeelineModel, firmware: FirmwareVersion | None) -
     return firmware is not None and firmware.at_least(caps.screens_v3_firmware_gate)
 
 
+def supports_12bit_route_progress(firmware: FirmwareVersion | None) -> bool:
+    """True when SET_ROUTE_PROGRESS must use the 5-byte 12-bit encoding
+    [0x1A][progress u16][elevation u16] (APK 4.2.9196 builders `l2c`/`ru3`,
+    gate `zj6.q` = 4.2.0). Older firmware uses [0x1A][percent byte]."""
+    return firmware is not None and firmware.at_least(_FW_4_2)
+
+
+#: Junction indicator wire values (`vx0` u16) fall into two families:
+#: legacy = NO_JUNCTION 0x0000, ROUNDABOUT_CLOCKWISE/ANTI_CLOCKWISE
+#: 0x0100/0x0101, FORK_LEFT/RIGHT 0x0200/0x0201, KEEP_LEFT/RIGHT
+#: 0x0300/0x0301; extended = everything 0x1000-0x102B (TURN_*, STRAIGHT,
+#: MERGE_*, OFF_RAMP_*, ROUNDABOUT_LHS/RHS_*, U_TURN_*, ARRIVE_*, ...).
+_JUNCTION_EXTENDED_FAMILY_MIN = 0x1000
+
+
+def renders_junction_indicator(model: BeelineModel, indicator_value: int) -> bool:
+    """Whether the model's firmware shows a glyph for a junction indicator.
+
+    Classic first-generation devices (Moto 1 and siblings, Velo) render only
+    the legacy family; extended-family frames arrive and are accepted but no
+    glyph appears — turns are conveyed by the bearing arrow instead. Live
+    verified on a Moto 1 fw 4.3.773: ROUNDABOUT_CLOCKWISE (exit 3 + road ref
+    "A10"), ROUNDABOUT_ANTI_CLOCKWISE, FORK_LEFT, KEEP_LEFT/KEEP_RIGHT all
+    rendered, TURN_LEFT (0x100B) did not (docs/assumptions.md L26; the 4xxx
+    family postdates classic firmware, cf. the app's own lower fw gate for
+    classic models in `c2c.e`). Velo is same-generation inference, untested.
+    New-generation devices render both families (prior art, Moto II)."""
+    if indicator_value >= _JUNCTION_EXTENDED_FAMILY_MIN:
+        return model not in CLASSIC_MODELS and model != BeelineModel.VELO
+    return True
+
+
 def supports_elevation_graph(model: BeelineModel, firmware: FirmwareVersion | None) -> bool:
     caps = ALL_MODELS[model]
     return firmware is not None and firmware.at_least(caps.elevation_graph_firmware_gate)

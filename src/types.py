@@ -222,8 +222,11 @@ class PhoneAppStatus(enum.IntEnum):
 
 
 class MovingState(enum.IntEnum):
-    STATIONARY = 0
-    MOVING = 1
+    """SET_MOVING_STATE payload values (VERIFIED on Moto 1 fw 4.3: MOVING is 0;
+    see docs/assumptions.md L11)."""
+    MOVING = 0
+    AUTO_PAUSED = 1
+    MANUALLY_PAUSED = 2
 
 
 class RxNotification(enum.IntEnum):

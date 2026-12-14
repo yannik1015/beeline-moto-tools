@@ -5,7 +5,7 @@ from __future__ import annotations
 import textwrap
 
 from ..ble import protocol as proto
-from ..ble.models import supports_v3_screens
+from ..ble.models import supports_12bit_route_progress, supports_v3_screens
 from ..types import (
     Junction,
     LoopScreen,
@@ -17,6 +17,7 @@ from ..types import (
 )
 from . import Command, CommandContext
 from .parsers import (
+    JUNCTION_ALIASES,
     parse_junction,
     parse_loop_screen,
     parse_nav_overlay,
@@ -29,6 +30,14 @@ from .parsers import (
 
 def _enum_names(enum_cls: type) -> list[str]:
     return sorted(m.name.lower() for m in enum_cls)
+
+
+def _junction_completion_names() -> list[str]:
+    """Completer vocabulary for `junction <type>`: all 51 enum names plus the
+    natural aliases the parser accepts (left, slight left, u turn, ...)."""
+    names = {m.name.lower() for m in Junction}
+    names.update(alias.lower() for alias in JUNCTION_ALIASES)
+    return sorted(names)
 
 
 # Screen names offered to the completer: the legacy V2 `Screen` enum names
@@ -132,14 +141,39 @@ async def cmd_nav_overlay(ctx: CommandContext, args: list[str]) -> None:
 async def cmd_junction(ctx: CommandContext, args: list[str]) -> None:
     if not args:
         ctx.log_info("Usage: junction <type> [exit_number] [road_ref]")
-        ctx.log_info(
-            "  Common types: turn_left, turn_right, straight, roundabout_clockwise"
-        )
+        ctx.log_info("  Natural aliases: left, right, slight left, sharp right, u turn, ...")
+        names = ", ".join(sorted(j.name.lower() for j in Junction))
+        for line in textwrap.wrap(names, width=72, subsequent_indent="    "):
+            ctx.log_info(f"    {line}")
         return
-    junc = parse_junction(args[0])
-    exit_num = int(args[1]) if len(args) > 1 else 0
-    road = args[2] if len(args) > 2 else ""
+    junction_text = args[0]
+    rest = args[1:]
+    # Accept multi-word maneuvers ("slight left", "roundabout lhs left") by
+    # matching the LONGEST arg prefix that parses as a junction, so
+    # `roundabout lhs left 3` doesn't stop at the shorter alias "roundabout".
+    for take in range(len(args), 0, -1):
+        try:
+            junction_text = " ".join(args[:take])
+            junc = parse_junction(junction_text)
+            rest = args[take:]
+            break
+        except ValueError:
+            continue
+    else:
+        junc = parse_junction(args[0])  # raise the helpful error
+        rest = args[1:]
+    exit_num = int(rest[0]) if rest else 0
+    road = rest[1] if len(rest) > 1 else ""
+    if ctx.nav_junction_override is not None:
+        # The app (TUI) owns the user-facing outcome message: steering a live
+        # session vs. guidance when none is running.
+        await ctx.nav_junction_override(junc, exit_num, road)
+        return
     await ctx.conn.send(proto.set_junction_indicator(junc, exit_num, road))
+    ctx.log_info(
+        f"Sent junction {junc.name.lower()} — the device only displays it on "
+        "the arrow-navigation screen while navigation frames are streaming."
+    )
 
 
 async def cmd_route_status(ctx: CommandContext, args: list[str]) -> None:
@@ -154,7 +188,12 @@ async def cmd_route_status(ctx: CommandContext, args: list[str]) -> None:
 
 
 async def cmd_route_progress(ctx: CommandContext, args: list[str]) -> None:
-    await ctx.conn.send(proto.set_route_progress(float(args[0]) / 100.0))
+    await ctx.conn.send(
+        proto.set_route_progress(
+            float(args[0]) / 100.0,
+            wide=supports_12bit_route_progress(ctx.conn.firmware_version),
+        )
+    )
 
 
 async def cmd_distance_to_dest(ctx: CommandContext, args: list[str]) -> None:
@@ -210,7 +249,7 @@ COMMANDS: list[Command] = [
     ),
     Command(
         name="junction", usage="junction <type> [exit] [road]", handler=cmd_junction,
-        arg_completions={0: _enum_names(Junction)},
+        arg_completions={0: _junction_completion_names()},
     ),
     Command(
         name="route_status", usage="route_status <status>", handler=cmd_route_status,

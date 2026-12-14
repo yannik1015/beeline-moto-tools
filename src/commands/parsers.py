@@ -37,14 +37,37 @@ def parse_screen(arg: str) -> Screen | LoopScreen:
         raise ValueError(f"Unknown screen '{arg}'. Options: {', '.join(names)}")
 
 
+#: Natural-language aliases accepted by `junction` in addition to the exact
+#: Junction enum names — the way maneuvers are phrased in nav apps
+#: ("Turn left in 300 m"). Google Maps bridge (M4) can reuse this table.
+JUNCTION_ALIASES = {
+    "LEFT": "TURN_LEFT",
+    "RIGHT": "TURN_RIGHT",
+    "SHARP_LEFT": "TURN_SHARP_LEFT",
+    "SHARP_RIGHT": "TURN_SHARP_RIGHT",
+    "SLIGHT_LEFT": "TURN_SLIGHT_LEFT",
+    "SLIGHT_RIGHT": "TURN_SLIGHT_RIGHT",
+    "STRAIGHT_ON": "STRAIGHT",
+    "U_TURN": "U_TURN_LEFT",
+    "UTURN": "U_TURN_LEFT",
+    "ROUNDABOUT": "ROUNDABOUT_CLOCKWISE",
+    "ARRIVE": "ARRIVE_STRAIGHT",
+    "DEPART": "DEPART_STRAIGHT",
+}
+
+
 def parse_junction(arg: str) -> Junction:
-    """Parse junction type name."""
+    """Parse junction type name (enum name, or a natural alias like 'left')."""
     name = arg.upper().replace("-", "_").replace(" ", "_")
+    name = JUNCTION_ALIASES.get(name, name)
     try:
         return Junction[name]
     except KeyError:
-        names = [j.name.lower() for j in Junction]
-        raise ValueError(f"Unknown junction '{arg}'. Options: {', '.join(names)}")
+        aliases = ", ".join(sorted(a.lower() for a in JUNCTION_ALIASES))
+        raise ValueError(
+            f"Unknown junction '{arg}'. Aliases: {aliases}. "
+            "Run 'junction' with no args to list all 51 types."
+        )
 
 
 def parse_screen_loop(arg: str) -> ScreenLoop:

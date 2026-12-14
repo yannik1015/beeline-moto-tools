@@ -49,12 +49,12 @@ async def cmd_ride_stats(ctx: CommandContext, args: list[str]) -> None:
 
 COMMANDS: list[Command] = [
     Command(
-        name="start_ride", usage="start_ride [arrow|map]", handler=None,
-        arg_completions={0: sorted(["arrow", "map"])},
+        name="start_ride", usage="start_ride [arrow|map] [align]", handler=None,
+        arg_completions={0: sorted(["arrow", "map"]), 1: sorted(["align"])},
     ),
     Command(
-        name="s_start_ride", usage="s_start_ride [arrow|map]", handler=None,
-        arg_completions={0: sorted(["arrow", "map"])},
+        name="s_start_ride", usage="s_start_ride [arrow|map] [align]", handler=None,
+        arg_completions={0: sorted(["arrow", "map"]), 1: sorted(["align"])},
     ),
     Command(name="s_end_ride", usage="s_end_ride", handler=None),
     Command(name="end_ride", usage="end_ride", handler=cmd_end_ride),

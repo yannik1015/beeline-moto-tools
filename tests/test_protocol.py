@@ -204,6 +204,15 @@ class TestSetRideStatus:
         assert proto.set_ride_status(0) == bytes([0x16, 0x00, 0x00, 0x00, 0x00])
 
 
+class TestSetMovingState:
+    def test_moving_is_zero(self):
+        # VERIFIED live on Moto 1 fw 4.3 (docs/assumptions.md L11): MOVING is 0.
+        from src.types import MovingState
+        assert proto.set_moving_state(MovingState.MOVING) == bytes([0x24, 0x00])
+        assert proto.set_moving_state(MovingState.AUTO_PAUSED) == bytes([0x24, 0x01])
+        assert proto.set_moving_state(MovingState.MANUALLY_PAUSED) == bytes([0x24, 0x02])
+
+
 class TestGetCommands:
     def test_firmware(self):
         assert proto.get_firmware_version() == bytes([0x01])
@@ -463,9 +472,39 @@ class TestSetDestinations:
         assert packets[1][1] == proto._r9_header(5, 3)
 
 
+class TestSetRouteProgress:
+    """Encoding gate verified in APK 4.2.9196: builders `l2c` (determinate)
+    and `ru3` (indeterminate) switch at `zj6.q` = firmware 4.2.0."""
+
+    def test_legacy_firmware_uses_percent_byte(self):
+        assert proto.set_route_progress(0.0) == bytes([0x1A, 0x00])
+        assert proto.set_route_progress(0.5) == bytes([0x1A, 0x32])
+        assert proto.set_route_progress(1.0) == bytes([0x1A, 0x64])
+
+    def test_new_firmware_uses_12bit_progress_and_elevation(self):
+        # 12-bit values: round(value * 4095), each a BE u16.
+        assert proto.set_route_progress(0.5, wide=True) == bytes(
+            [0x1A, 0x08, 0x00, 0x00, 0x00]
+        )
+        assert proto.set_route_progress(1.0, 0.5, wide=True) == bytes(
+            [0x1A, 0x0F, 0xFF, 0x08, 0x00]
+        )
+
+    def test_out_of_range_clamps(self):
+        assert proto.set_route_progress(-1.0, wide=True) == bytes(
+            [0x1A, 0x00, 0x00, 0x00, 0x00]
+        )
+        assert proto.set_route_progress(2.0, 2.0, wide=True) == bytes(
+            [0x1A, 0x0F, 0xFF, 0x0F, 0xFF]
+        )
+
+
 class TestSetRouteProgressIndeterminate:
-    def test_returns_five_bytes(self):
-        assert proto.set_route_progress_indeterminate() == bytes(
+    def test_legacy_two_byte_variant(self):
+        assert proto.set_route_progress_indeterminate() == bytes([0x1A, 0xFF])
+
+    def test_new_firmware_five_byte_variant(self):
+        assert proto.set_route_progress_indeterminate(wide=True) == bytes(
             [0x1A, 0xFF, 0xFF, 0xFF, 0xFF]
         )
 

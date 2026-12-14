@@ -577,20 +577,39 @@ def set_anticipation_bearing(degrees: float) -> bytes:
     return bytes([Command.SET_ANTICIPATION_BEARING]) + _int16_be(value)
 
 
-def set_route_progress(progress: float) -> bytes:
-    """Set route progress (0.0 to 1.0). Sent as single byte 0-100."""
-    value = max(0, min(100, round(progress * 100)))
-    return bytes([Command.SET_ROUTE_PROGRESS, value])
+def set_route_progress(
+    progress: float, elevation_progress: float = 0.0, wide: bool = False
+) -> bytes:
+    """Set route progress (0.0 to 1.0).
+
+    Firmware >= 4.2 (APK 4.2.9196 builder `l2c`, gate `zj6.q`) expects a
+    5-byte frame: [0x1A][route progress u16 BE, round(p*4095)][elevation
+    progress u16 BE, round(e*4095)]. Older firmware (>= 2.10) receives the
+    2-byte [0x1A][byte floor(p*100)]; sending it to new firmware leaves the
+    progress ring in its indeterminate (spinner) state — the 5-byte frame is
+    required for the arrow-navigation screen to settle.
+    """
+    p = max(0.0, min(1.0, progress))
+    if wide:
+        e = max(0.0, min(1.0, elevation_progress))
+        return (
+            bytes([Command.SET_ROUTE_PROGRESS])
+            + _uint16_be(round(p * 4095))
+            + _uint16_be(round(e * 4095))
+        )
+    return bytes([Command.SET_ROUTE_PROGRESS, int(p * 100)])
 
 
-def set_route_progress_indeterminate() -> bytes:
+def set_route_progress_indeterminate(wide: bool = False) -> bytes:
     """Set route progress to indeterminate (loading) state.
 
-    The APK (s9/b.java) sends this before entering navigation. The 5-byte
-    format is for firmware >= v4.3 (feature-gated in APK). Older firmware
-    uses [0x1A, 0xFF].
+    The APK (`ru3` case 0) sends this before entering navigation. The 5-byte
+    format is for firmware >= 4.2 (gate `zj6.q`); older firmware uses
+    [0x1A, 0xFF].
     """
-    return bytes([Command.SET_ROUTE_PROGRESS, 0xFF, 0xFF, 0xFF, 0xFF])
+    if wide:
+        return bytes([Command.SET_ROUTE_PROGRESS, 0xFF, 0xFF, 0xFF, 0xFF])
+    return bytes([Command.SET_ROUTE_PROGRESS, 0xFF])
 
 
 def set_waypoint_info(current: int, total: int) -> bytes:

@@ -1,4 +1,4 @@
-# Beeline Moto II CLI
+# Beeline Moto CLI
 
 A terminal interface for communicating with [Beeline](https://beeline.co/) navigation devices over Bluetooth Low Energy — the Moto II and the classic generation (original Moto, Moto Metal, Moto Triumph, Velo, Velo 2).
 

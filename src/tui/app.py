@@ -17,10 +17,16 @@ from textual.worker import Worker
 from ..ble.scanner import find_beelines, scan_all
 from ..ble.connection import BeelineConnection
 from ..ble import protocol as proto
+from ..ble.models import (
+    renders_junction_indicator,
+    supports_12bit_route_progress,
+    supports_v3_screens,
+)
 from ..commands import COMMAND_MAP, CommandContext
 from ..devices import DeviceManager
 from ..types import (
     ChargeStatus,
+    Junction,
     LoopScreen,
     MovingState,
     PhoneAppStatus,
@@ -62,6 +68,7 @@ Device Info:
   device_id                  Get device identifier
   mac                        Get MAC address
   charge                     Get charge status
+  model [status|auto|<name>] Show/set device model
 
 Navigation:
   bearing <degrees>          Set compass bearing (0-360)
@@ -75,7 +82,7 @@ Navigation:
   screen <name|id> [loop]    Set screen (auto-V3 on fw >= 4.3)
   screen_v3 <loop> <screen>  Set screen (V3 loop+screen)
   nav_overlay <type> [dur]   Set navigation overlay
-  junction <type> [exit]     Set junction indicator
+  junction <type> [exit] [road]  Steer the running nav session's junction frame (classic models render only roundabout/fork/keep-lane glyphs)
   route_status <status>      Set route status
   route_progress <0-100>     Set route progress percent
   distance_to_dest <meters>  Set distance to destination
@@ -104,10 +111,10 @@ Misc:
   beep [count] [on] [off]    Play beeps
   led <fx> <r> <g> <b>       Set LED effect + color
   phone_battery <0-100>      Set phone battery level
-  geomagnetics <d> <i> <f>   Set geomagnetics sample
-  geomagnetics_provider <m>  Select geomagnetics provider
+  geomagnetics <decl> <incl> <field>  Set geomagnetics sample
+  geomagnetics_provider <auto|manual|macos|helper>  Select geomagnetics provider
   geomagnetics_status        Show geomagnetics status
-  geomagnetics_location <l>  Compute geomagnetics from lat/lon
+  geomagnetics_location <lat> <lon> [alt_m]  Compute geomagnetics from lat/lon
   broadcasts <on|off>        Toggle background broadcasts
   setting <type> <value>     Set device setting
   reboot                     Reboot device
@@ -262,17 +269,19 @@ class BeelineApp(App):
         self._logged_missing_phone_battery = False
         self._logged_missing_geomagnetics = False
         self._manual_nav_position_source = ManualPositionSource()
-        nav_primary = self._build_nav_position_source(self._geomagnetics_provider)
-        self._nav_position_source = FallbackPositionSource(
-            manual=self._manual_nav_position_source,
-            primary=nav_primary,
-        )
+        self._refresh_nav_position_source()
         self._app_thread_id: int | None = None
 
     def on_mount(self) -> None:
         self._app_thread_id = threading.get_ident()
         self._nav_destination: Position | None = None
         self._nav_session: NavigationSession | None = None
+        self.query_one(CommandInput).focus()
+        self.auto_reconnect()
+        try:
+            self.log_system(f"Geomagnetics provider: {self._geomagnetics_provider.name}")
+        except Exception:
+            pass
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -293,14 +302,6 @@ class BeelineApp(App):
             yield Static("", id="status-battery")
             yield Static("", id="status-screen")
             yield Static(Text(DEFAULT_KEYHINTS), id="status-hints")
-
-    def on_mount(self) -> None:
-        self.query_one(CommandInput).focus()
-        self.auto_reconnect()
-        try:
-            self.log_system(f"Geomagnetics provider: {self._geomagnetics_provider.name}")
-        except Exception:
-            pass
 
     def action_show_help(self) -> None:
         self.help_visible = not self.help_visible
@@ -706,7 +707,9 @@ class BeelineApp(App):
             primary=nav_primary,
         )
 
-    async def _start_nav_session_if_ready(self) -> None:
+    async def _start_nav_session_if_ready(
+        self, initial_junction: Junction | None = None
+    ) -> None:
         if self._nav_session and self._nav_session.active:
             return
         if not self.conn or not self.conn.is_connected:
@@ -714,19 +717,90 @@ class BeelineApp(App):
         if self._nav_destination is None:
             self.log_info("Nav destination not set; navigation snapshots disabled.")
             return
+        v3_screens = bool(
+            self.conn.model
+            and supports_v3_screens(self.conn.model, self.conn.firmware_version)
+        )
         self._nav_session = NavigationSession(
             destination=self._nav_destination,
             position_source=self._nav_position_source,
             send=self.conn.send,
+            v3_screens=v3_screens,
+            junction=initial_junction or Junction.TURN_LEFT,
+            # fw >= 4.2 needs the 5-byte progress frame or the progress ring
+            # stays a spinner (APK gate zj6.q) — see docs/assumptions.md L23.
+            route_progress_wide=supports_12bit_route_progress(
+                self.conn.firmware_version
+            ),
         )
         await self._nav_session.start()
-        self.log_info("Navigation snapshot session started.")
+        if v3_screens:
+            self.log_info("Navigation snapshot session started (V3 arrow-navigation frames).")
+        else:
+            self.log_info("Navigation snapshot session started.")
 
     async def _stop_nav_session(self) -> None:
         if self._nav_session and self._nav_session.active:
             await self._nav_session.stop()
             self.log_info("Navigation snapshot session stopped.")
         self._nav_session = None
+
+    def _junction_glyph_note(self, junction: Junction) -> str:
+        """Warn when the connected model's generation cannot render this
+        junction's family: classic devices (Moto 1 family, Velo) show only
+        the legacy roundabout/fork/keep-lane glyphs, never the extended
+        TURN_*/MERGE_*/... family — on those models turns ride on the
+        bearing arrow (docs/assumptions.md L24/L26)."""
+        if (
+            self.conn is not None
+            and self.conn.model is not None
+            and not renders_junction_indicator(self.conn.model, junction.value)
+        ):
+            return (
+                f" Note: {self.conn.model.name} firmware only renders the "
+                "legacy junction family (roundabout/fork/keep-left-right) — "
+                "no glyph will appear for this indicator; the session's "
+                "bearing arrow conveys the turn instead "
+                "(docs/assumptions.md L26)."
+            )
+        return ""
+
+    async def _steer_live_junction(
+        self, junction: Junction, exit_number: int = 0, road_ref: str = ""
+    ) -> None:
+        """`junction <type>` while a navigation session streams: change the
+        arrow it draws, immediately and on all subsequent ticks."""
+        await self._nav_session.set_junction(junction, exit_number, road_ref)
+        self.log_info(
+            f"Junction {junction.name.lower()} is streaming on the "
+            "arrow-navigation screen." + self._junction_glyph_note(junction)
+        )
+    async def _show_junction_on_display(
+        self, junction: Junction, exit_number: int = 0, road_ref: str = ""
+    ) -> None:
+        """`junction <type>` when no navigation session is streaming.
+
+        Starts nothing and sends nothing: a lone SET_JUNCTION_INDICATOR is
+        ignored by an idle device (docs/assumptions.md L22), and on the
+        Moto 1 the command has no visible effect at all (L24) — its arrow
+        follows the session bearing (L25). `junction` must not bootstrap a
+        session behind the user's back. Only guide.
+        """
+        if self._ride_active:
+            self.log_info(
+                "No navigation session is streaming — `junction` does not "
+                "start one. Provide `nav_position` + `nav_destination` and "
+                "run `start_ride arrow` again; then `junction <type>` "
+                "streams the junction into the session."
+                + self._junction_glyph_note(junction)
+            )
+        else:
+            self.log_info(
+                "No navigation running — junction frames only matter while "
+                "a nav session streams to the arrow-navigation screen. Set "
+                "`nav_position` + `nav_destination`, then `start_ride arrow`."
+                + self._junction_glyph_note(junction)
+            )
 
     def _set_geomagnetics_provider(self, mode: str) -> None:
         mode_l = mode.lower()
@@ -989,8 +1063,12 @@ class BeelineApp(App):
             self.log_info("Applying 500ms firmware delay for 4.2.x.")
             await asyncio.sleep(0.5)
 
-    @work(thread=False)
-    async def _run_start_ride_sequence(self, screen: Screen, align: bool = False) -> None:
+    async def _perform_start_ride_sequence(
+        self,
+        screen: Screen,
+        align: bool = False,
+        initial_junction: Junction | None = None,
+    ) -> None:
         """Full start-ride sequence."""
         conn = self.conn
         self._sequence_name = "start_ride"
@@ -1024,8 +1102,16 @@ class BeelineApp(App):
                 else:
                     await conn.send(proto.set_screen(Screen.NAVIGATION_ALIGNMENT))
                 await self._wait_for_screen_change(Screen.NAVIGATION_ALIGNMENT)
-            if caps and caps["supports_polyline_interface"]:
-                if screen == Screen.NAVIGATION_MAP:
+            v3_screens = bool(
+                conn.model and supports_v3_screens(conn.model, conn.firmware_version)
+            )
+            if v3_screens:
+                # Live-verified Moto 1 (fw 4.3) order: tell the device a ride
+                # started and the bike is moving before the arrow screen, so
+                # its state machine reaches RIDING (docs/assumptions.md L11).
+                await conn.send(proto.set_ride_status(int(time.time())))
+                await conn.send(proto.set_moving_state(MovingState.MOVING))
+                if screen == Screen.NAVIGATION_MAP and caps and caps["supports_polyline_interface"]:
                     loop = ScreenLoop.MAP_NAVIGATION
                     scr = LoopScreen.MAP_NAVIGATION
                 else:
@@ -1039,12 +1125,13 @@ class BeelineApp(App):
                 await self._wait_for_screen_change(screen)
                 self._set_last_nav_loop(None)
             await self._apply_firmware_delay_if_needed()
-            await conn.send(proto.set_ride_status(0))
-            if caps is None or caps["supports_moving_state"]:
-                await conn.send(proto.set_moving_state(MovingState.MOVING))
-            else:
-                self.log_info("Moving state not supported on this model; skipping.")
-            await self._start_nav_session_if_ready()
+            if not v3_screens:
+                await conn.send(proto.set_ride_status(0))
+                if caps is not None and not caps["supports_moving_state"]:
+                    self.log_info("Moving state not supported on this model; skipping.")
+                else:
+                    await conn.send(proto.set_moving_state(MovingState.MOVING))
+            await self._start_nav_session_if_ready(initial_junction=initial_junction)
             self.log_info("Ride started.")
         except asyncio.CancelledError:
             self.log_info("Sequence cancelled.")
@@ -1057,6 +1144,17 @@ class BeelineApp(App):
         finally:
             self._sequence_name = ""
             self._sequence_worker = None
+
+    @work(thread=False)
+    async def _run_start_ride_sequence(
+        self,
+        screen: Screen,
+        align: bool = False,
+        initial_junction: Junction | None = None,
+    ) -> None:
+        await self._perform_start_ride_sequence(
+            screen, align=align, initial_junction=initial_junction
+        )
 
     @work(thread=False)
     async def _run_end_ride_sequence(self) -> None:
@@ -1290,6 +1388,11 @@ class BeelineApp(App):
                     conn=self.conn,
                     log_info=self.log_info,
                     log_error=self.log_error,
+                    nav_junction_override=(
+                        self._steer_live_junction
+                        if self._nav_session and self._nav_session.active
+                        else self._show_junction_on_display
+                    ),
                 )
                 await cmd_obj.handler(ctx, args)
                 if cmd_obj.name == "ride_stats":

@@ -15,6 +15,7 @@ The navigation snapshot handler `e9.c.h(...)` uses `x9.*` builders to produce co
 - **SetJunctionIndicator** `s9.n`:
   - Bytes: `[0x1C][indicator_u16_BE][exit_u8][roadref_ascii?]`
   - `indicator` from `x9.b` (short, see `x9/b.java`), `exit` is optional 1 byte, `roadref` optional ASCII string (<=10 chars; validated by regex). `s9/n.java`, `x9/b.java`
+  - Live on an original Beeline Moto ("Moto 1", fw 4.3.773): only the legacy indicator family renders a glyph — NO_JUNCTION `0x0000`, ROUNDABOUT_CLOCKWISE/ANTI_CLOCKWISE `0x0100/0x0101`, FORK_LEFT/RIGHT `0x0200/0x0201`, KEEP_LEFT/RIGHT `0x0300/0x0301`. Extended-family values `0x1000+` (TURN_*, STRAIGHT, MERGE_*, ROUNDABOUT_LHS/RHS_*, U_TURN_*, ...) are accepted but show nothing; turns are conveyed by the bearing arrow instead. Consistent with the APK's per-model minimum firmware for the command being lower on classic models (`c2c.e` in 4.2.9196: fw >= 2.5 vs 2.9).
 
 ### Route Snapshot Batch (`x9.h`)
 `x9.h.a(ib.h, product, firmware)` emits `[SetRouteStatus, SetEndRideButton, SetDistanceToDestination, SetEta, SetTimeRemaining, SetSpeedLimit, SetRouteProgress, SetWaypointInfo]` in that order. `apk-analysis/decompiled/sources/x9/h.java`

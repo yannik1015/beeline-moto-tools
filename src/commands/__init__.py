@@ -20,6 +20,10 @@ class CommandContext:
     conn: BeelineConnection
     log_info: Callable[[str], None]
     log_error: Callable[[str], None]
+    # async (junction, exit_number, road_ref) -> None: set by the app when a
+    # navigation session is streaming; lets `junction` steer the live session
+    # instead of sending one frame that the session would overwrite next tick.
+    nav_junction_override: Callable | None = None
 
 
 @dataclass

@@ -327,6 +327,12 @@ Total: 9 bytes
 
 Bearing normalization: `(bearing + 360) % 360` then scaled to 0-65535 range.
 
+**Corrected in APK 4.2.9196 (`wo5.c()`), and matching live behaviour on a Moto 1 (fw 4.3.773):**
+- Bytes 1-2: **integer degrees** as int16 BE — `(short) round((bearing + 360) % 360)`, no 0-65535 scaling.
+- Bytes 3-4: accuracy as uint16 — `(short) round(clamp(accuracy, 0, 65535))` (the 25.0 cap is a caller-side detail).
+- Bytes 5-8: speed as **int32 BE fixed-point, `round(speed_mps × 100)`** — not IEEE 754 float32.
+- Minimum firmware gate is `zj6.b`. Sending the fixed-point encoding drives the arrow screen correctly (docs/assumptions.md L25/L28): on the Moto 1 its arrival is also what dismisses the arrow-navigation loading circle — the other navigation frames (speed, ride status, route status, bearing, waypoint distance, route progress) never dismiss it on their own.
+
 ## Navigation Snapshot Updates
 
 ### Snapshot Handler (e9/c.java)

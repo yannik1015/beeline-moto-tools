@@ -8,11 +8,13 @@ from src.ble.models import (
     FirmwareVersion,
     command_availability,
     hidden_interactions_handled_by_device,
+    renders_junction_indicator,
     supports_elevation_graph,
     supports_v3_screens,
     supports_waypoint_screen,
 )
 from src.ble.protocol import Command
+from src.types import Junction
 
 
 class TestFirmwareVersion:
@@ -156,3 +158,36 @@ class TestCommandAvailability:
         assert command_availability(
             BeelineModel.MOTO, FirmwareVersion(4, 2, 0), Command.SET_WAYPOINT_INFO
         ) is None
+
+
+class TestJunctionIndicatorRendering:
+    """Live-verified on Moto 1 fw 4.3.773 (docs/assumptions.md L26): only the
+    legacy junction family (roundabout/fork/keep-lane) renders a glyph."""
+
+    @pytest.mark.parametrize("model", [
+        BeelineModel.MOTO, BeelineModel.MOTO_METAL, BeelineModel.MOTO_TRIUMPH,
+        BeelineModel.MOTO_LOUIS, BeelineModel.VELO,
+    ])
+    @pytest.mark.parametrize("junction", [
+        Junction.NO_JUNCTION, Junction.ROUNDABOUT_CLOCKWISE,
+        Junction.ROUNDABOUT_ANTI_CLOCKWISE, Junction.FORK_LEFT,
+        Junction.FORK_RIGHT, Junction.KEEP_LEFT, Junction.KEEP_RIGHT,
+    ])
+    def test_classic_models_render_legacy_family(self, model, junction):
+        assert renders_junction_indicator(model, junction.value)
+
+    @pytest.mark.parametrize("model", [
+        BeelineModel.MOTO, BeelineModel.VELO,
+    ])
+    @pytest.mark.parametrize("junction", [
+        Junction.TURN_LEFT, Junction.STRAIGHT, Junction.MERGE_RIGHT,
+        Junction.ROUNDABOUT_RHS_RIGHT, Junction.U_TURN_LEFT,
+    ])
+    def test_classic_models_ignore_extended_family(self, model, junction):
+        assert not renders_junction_indicator(model, junction.value)
+
+    @pytest.mark.parametrize("junction", [
+        Junction.TURN_LEFT, Junction.ROUNDABOUT_CLOCKWISE,
+    ])
+    def test_new_generation_models_render_both_families(self, junction):
+        assert renders_junction_indicator(BeelineModel.MOTO2, junction.value)

@@ -12,7 +12,7 @@ from src.navigation.sources import (
     ManualPositionSource,
     Position,
 )
-from src.types import RouteStatus
+from src.types import Junction, RouteStatus
 
 
 class TestHaversineDistance:
@@ -400,3 +400,158 @@ class TestNavigationSessionErrorHandling:
         asyncio.run(session._tick())
         # Verify send was attempted
         assert call_count > 0
+
+
+class TestNavigationSessionV3:
+    """V3 arrow-navigation frame set, live-verified on Moto 1 fw 4.3.773."""
+
+    def _collect(self, **kwargs) -> list[bytes]:
+        sent: list[bytes] = []
+
+        async def mock_send(data: bytes) -> None:
+            sent.append(data)
+
+        source = ManualPositionSource()
+        source.set_position(Position(latitude=52.5, longitude=13.4, speed=8.0))
+        dest = Position(latitude=52.52, longitude=13.45)
+        session = NavigationSession(
+            destination=dest,
+            position_source=source,
+            send=mock_send,
+            **kwargs,
+        )
+        asyncio.run(session._tick())
+        return sent
+
+    def test_v3_tick_sends_junction_and_speed_frames(self):
+        sent = self._collect(v3_screens=True)
+        assert proto.set_junction_indicator(Junction.TURN_LEFT) in sent
+        assert proto.set_speed(8.0) in sent
+        assert any(f[0] == proto.Command.SET_DISTANCE_TO_DESTINATION for f in sent)
+
+    def test_v3_tick_uses_live_epoch_for_ride_status_and_stats(self):
+        sent = self._collect(v3_screens=True)
+        ride = next(f for f in sent if f[0] == proto.Command.SET_RIDE_STATUS)
+        epoch = int.from_bytes(ride[1:5], "big")
+        assert epoch > 1_000_000_000  # live epoch seconds, not zero (L11 state machine)
+        stats = next(f for f in sent if f[0] == proto.Command.SET_CURRENT_RIDE_STATS)
+        assert int.from_bytes(stats[-4:], "big") == epoch  # same epoch in stats (L15)
+
+    def test_v3_junction_is_configurable(self):
+        sent = self._collect(v3_screens=True, junction=Junction.TURN_RIGHT)
+        assert proto.set_junction_indicator(Junction.TURN_RIGHT) in sent
+
+    def test_legacy_tick_does_not_send_junction_frames(self):
+        sent = self._collect()
+        assert not any(f[0] == proto.Command.SET_JUNCTION_INDICATOR for f in sent)
+
+
+class TestNavigationSessionJunction:
+    """`junction` steers the live session's arrow instead of fighting its stream."""
+
+    def _session(self, sent: list[bytes]) -> NavigationSession:
+        async def mock_send(data: bytes) -> None:
+            sent.append(data)
+
+        source = ManualPositionSource()
+        source.set_position(Position(latitude=52.5, longitude=13.4, speed=8.0))
+        return NavigationSession(
+            destination=Position(latitude=52.52, longitude=13.45),
+            position_source=source,
+            send=mock_send,
+            v3_screens=True,
+        )
+
+    def test_v3_tick_also_sets_next_maneuver_distance(self):
+        sent: list[bytes] = []
+        asyncio.run(self._session(sent)._tick())
+        assert any(f[0] == proto.Command.SET_DISTANCE for f in sent)
+
+    def test_set_junction_sends_immediately_and_persists(self):
+        sent: list[bytes] = []
+        session = self._session(sent)
+        assert proto.set_junction_indicator(Junction.TURN_LEFT) in (
+            asyncio.run(session._tick()) or sent
+        )
+        asyncio.run(session.set_junction(Junction.TURN_RIGHT, 3, "A10"))
+        assert proto.set_junction_indicator(Junction.TURN_RIGHT, 3, "A10") in sent
+        sent.clear()
+        asyncio.run(session._tick())
+        assert proto.set_junction_indicator(Junction.TURN_RIGHT, 3, "A10") in sent
+        assert proto.set_junction_indicator(Junction.TURN_LEFT) not in sent
+
+    def test_junction_command_prefers_session_override_hook(self):
+        from src.commands import CommandContext
+        from src.commands.navigation import cmd_junction
+
+        hooked: list[tuple] = []
+
+        async def hook(junc, exit_num, road):
+            hooked.append((junc, exit_num, road))
+
+        async def must_not_send(data: bytes) -> None:
+            raise AssertionError("should not send directly when session hook is set")
+
+        class _Ctx:
+            send = staticmethod(must_not_send)
+
+        ctx = CommandContext(
+            conn=_Ctx(),
+            log_info=lambda msg: None,
+            log_error=lambda msg: None,
+            nav_junction_override=hook,
+        )
+        asyncio.run(cmd_junction(ctx, ["turn_right", "2"]))
+        assert hooked == [(Junction.TURN_RIGHT, 2, "")]
+
+
+class TestJunctionParsing:
+    """`junction <type>` must accept the full vocabulary plus natural aliases."""
+
+    def _sent_for(self, args: list[str]) -> list[bytes]:
+        from src.commands import CommandContext
+        from src.commands.navigation import cmd_junction
+
+        sent: list[bytes] = []
+
+        async def record_send(data: bytes) -> None:
+            sent.append(data)
+
+        class _Conn:
+            send = staticmethod(record_send)
+
+        ctx = CommandContext(
+            conn=_Conn(), log_info=lambda m: None, log_error=lambda m: None
+        )
+        asyncio.run(cmd_junction(ctx, args))
+        return sent
+
+    def test_alias_names(self):
+        from src.commands.parsers import parse_junction
+
+        assert parse_junction("left") is Junction.TURN_LEFT
+        assert parse_junction("u-turn") is Junction.U_TURN_LEFT
+        assert parse_junction("roundabout") is Junction.ROUNDABOUT_CLOCKWISE
+        assert parse_junction("slight_right") is Junction.TURN_SLIGHT_RIGHT
+
+    def test_multi_word_maneuver(self):
+        sent = self._sent_for(["slight", "left"])
+        assert sent == [proto.set_junction_indicator(Junction.TURN_SLIGHT_LEFT)]
+
+    def test_exact_name_then_exit_and_road_untouched(self):
+        sent = self._sent_for(["turn_left", "3", "A100"])
+        assert sent == [
+            proto.set_junction_indicator(Junction.TURN_LEFT, 3, "A100")
+        ]
+
+    def test_alias_with_exit_number(self):
+        sent = self._sent_for(["left", "2"])
+        assert sent == [proto.set_junction_indicator(Junction.TURN_LEFT, 2)]
+
+    def test_longest_prefix_wins_over_shorter_alias(self):
+        # "roundabout" alone is an alias, but the full 3-word name must win.
+        sent = self._sent_for(["roundabout", "lhs", "left", "3", "A100"])
+        assert sent == [
+            proto.set_junction_indicator(Junction.ROUNDABOUT_LHS_LEFT, 3, "A100")
+        ]
+
