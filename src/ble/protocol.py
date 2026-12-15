@@ -577,6 +577,12 @@ def set_anticipation_bearing(degrees: float) -> bytes:
     return bytes([Command.SET_ANTICIPATION_BEARING]) + _int16_be(value)
 
 
+def clear_anticipation_bearing() -> bytes:
+    """Hide the anticipation marker: FF FF sentinel, verified live (L30) —
+    mirrors the production null path in the a0 snapshot batch (L29)."""
+    return bytes([Command.SET_ANTICIPATION_BEARING]) + b"\xff\xff"
+
+
 def set_route_progress(
     progress: float, elevation_progress: float = 0.0, wide: bool = False
 ) -> bytes:
