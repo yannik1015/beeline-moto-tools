@@ -6,10 +6,9 @@ import platform
 import re
 import subprocess
 import shutil
-from typing import Optional
 
 
-def _read_macos_battery() -> Optional[int]:
+def _read_macos_battery() -> int | None:
     if not _which("pmset"):
         return None
     try:
@@ -22,7 +21,7 @@ def _read_macos_battery() -> Optional[int]:
     return _clamp_percent(int(match.group(1)))
 
 
-def _read_linux_battery() -> Optional[int]:
+def _read_linux_battery() -> int | None:
     candidates = [
         "/sys/class/power_supply/BAT0/capacity",
         "/sys/class/power_supply/BAT1/capacity",
@@ -38,7 +37,7 @@ def _read_linux_battery() -> Optional[int]:
     return None
 
 
-def _read_windows_battery() -> Optional[int]:
+def _read_windows_battery() -> int | None:
     if platform.system().lower() != "windows":
         return None
     try:
@@ -64,7 +63,7 @@ def _read_windows_battery() -> Optional[int]:
     return _clamp_percent(int(status.BatteryLifePercent))
 
 
-def _which(cmd: str) -> Optional[str]:
+def _which(cmd: str) -> str | None:
     return shutil.which(cmd)
 
 
@@ -72,7 +71,7 @@ def _clamp_percent(value: int) -> int:
     return max(0, min(100, value))
 
 
-def get_host_battery_level() -> Optional[int]:
+def get_host_battery_level() -> int | None:
     """Return host battery level percent, or None if unavailable."""
     system = platform.system().lower()
     if system == "darwin":

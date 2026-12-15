@@ -1,7 +1,6 @@
 """Tests for device state model and manager."""
 
 import json
-from pathlib import Path
 
 from src.devices import DeviceState, DeviceEntry, DeviceManager, DeviceInfo
 

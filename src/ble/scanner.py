@@ -19,10 +19,10 @@ async def find_beelines(
     found: list[BLEDevice] = []
 
     def callback(device: BLEDevice, adv: AdvertisementData) -> None:
-        if SERVICE_UUID.lower() in [u.lower() for u in (adv.service_uuids or [])]:
-            if device not in found:
-                found.append(device)
-                _log(f"  Found: {device.name or 'Unknown'} [{device.address}] RSSI={adv.rssi}")
+        service_uuids = [u.lower() for u in (adv.service_uuids or [])]
+        if SERVICE_UUID.lower() in service_uuids and device not in found:
+            found.append(device)
+            _log(f"  Found: {device.name or 'Unknown'} [{device.address}] RSSI={adv.rssi}")
 
     _log(f"Scanning for Beeline devices ({timeout}s)...")
     scanner = BleakScanner(detection_callback=callback)

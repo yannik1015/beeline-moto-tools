@@ -253,7 +253,6 @@ def hidden_interactions_handled_by_device(
 ) -> bool:
     """VELO/MOTO/MOTO_METAL/MOTO_TRIUMPH/MOTO_LOUIS: always app-handled.
     VELO2/MOTO2/BOSCH: device-handled from firmware 3.0.0."""
-    caps = ALL_MODELS[model]
     if model in CLASSIC_MODELS or model == BeelineModel.VELO:
         return False
     return firmware is not None and firmware.at_least(_FW_3_0)

@@ -6,7 +6,7 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
-from ..devices import DeviceEntry, DeviceInfo
+from ..devices import DeviceEntry
 
 
 class DeviceInfoModal(ModalScreen):

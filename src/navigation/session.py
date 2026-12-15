@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 from ..ble import protocol as proto
 from ..types import Junction, RouteStatus
@@ -127,9 +127,9 @@ class NavigationSession:
                 await self._send(proto.set_speed(pos.speed))
             await self._send(
                 proto.set_current_ride_stats(
-                    int(round(self._total_distance_m)),
+                    round(self._total_distance_m),
                     0,
-                    int(round(avg_speed * 100)),
+                    round(avg_speed * 100),
                     elapsed_s,
                 )
             )
@@ -175,9 +175,9 @@ class NavigationSession:
             )
         await self._send(proto.set_ride_status(moving_time_epoch_s))
         await self._send(proto.set_current_ride_stats(
-            int(round(self._total_distance_m)),
+            round(self._total_distance_m),
             0,
-            int(round(average_speed * 100)),
+            round(average_speed * 100),
             moving_time_epoch_s,
         ))
         await self._send(proto.set_waypoint_info(1, 1))

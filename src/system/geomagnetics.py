@@ -9,7 +9,8 @@ import time
 import json
 import subprocess
 import threading
-from typing import Callable, Protocol
+from collections.abc import Callable
+from typing import Protocol
 
 
 @dataclass(frozen=True)
@@ -266,7 +267,6 @@ class MacOSWMMGeomagneticsProvider:
 
     def _make_delegate(self):
         NSObject = self._NSObject
-        CoreLocation = self._CoreLocation
         provider = self
         class_name = f"_GeomagDelegate_{id(self)}"
 

@@ -10,7 +10,7 @@ from bleak.backends.device import BLEDevice
 from ..devices import DeviceInfo
 from ..types import ChargeStatus
 from .protocol import (
-    TX_UUID, RX_UUID, BATTERY_UUID, SERVICE_UUID,
+    TX_UUID, RX_UUID, BATTERY_UUID,
     Command, format_command, decode_rx, get_firmware_version,
     get_hardware_version, get_device_id, get_mac_address, get_charge_status,
     parse_firmware_version, parse_hardware_version, parse_device_id, parse_mac_address,
@@ -223,7 +223,7 @@ class BeelineConnection:
         try:
             await self.send(data)
             return await asyncio.wait_for(response, timeout=timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             try:
                 cmd_name = Command(data[0]).name
             except (ValueError, IndexError):

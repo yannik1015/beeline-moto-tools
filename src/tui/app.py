@@ -662,9 +662,8 @@ class BeelineApp(App):
         now = time.monotonic()
         self._last_geomagnetics_sample_time = now
         self._last_geomagnetics_sample = sample
-        if self._last_geomagnetics_sent is not None:
-            if (now - self._last_geomagnetics_sent) < 300:
-                return
+        if self._last_geomagnetics_sent is not None and (now - self._last_geomagnetics_sent) < 300:
+            return
         try:
             await self.conn.send(
                 proto.set_geo_magnetics(
@@ -918,7 +917,7 @@ class BeelineApp(App):
                 lambda d: self._screen_change_matches(d, screen),
                 timeout=timeout,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             if screen is None:
                 self.log_info("No screen-change event observed (continuing).")
             else:
@@ -1236,7 +1235,7 @@ class BeelineApp(App):
             self._app_status_override = PhoneAppStatus.BACKGROUND
             self._set_ride_active(False)
             await self._stop_nav_session()
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self.log_error("Timed out waiting for device confirmation.")
             try:
                 await conn.send(proto.set_end_ride_button(False))

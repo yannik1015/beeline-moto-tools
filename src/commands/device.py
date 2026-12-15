@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..ble import protocol as proto
-from ..ble.models import ALL_MODELS, BeelineModel, supports_elevation_graph, supports_waypoint_screen
+from ..ble.models import BeelineModel, supports_elevation_graph, supports_waypoint_screen
 from . import Command, CommandContext
 
 

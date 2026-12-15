@@ -1,7 +1,6 @@
 """Tests for the navigation snapshot pipeline."""
 
 import asyncio
-import math
 
 from src.ble import protocol as proto
 from src.navigation.geo import forward_bearing, haversine_distance
