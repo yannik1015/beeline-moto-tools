@@ -7,6 +7,7 @@ Built by reverse-engineering the Beeline Android app's BLE protocol. Useful for 
 ## Disclaimer
 
 This software is provided for informational purposes only. Not for commercial use. Do not attempt to use it to navigate and especially not while riding a motorcycle.
+This software was only tested on a Moto 1 device.
 
 ## Features
 
